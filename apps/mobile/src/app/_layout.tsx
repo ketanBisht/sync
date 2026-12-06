@@ -7,11 +7,13 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
 import { getDatabase } from '@/db/database';
 import { bleService } from '@/services/bleService';
+import { Spacing, Typography, useTheme } from '@/ui';
 
 SplashScreen.preventAutoHideAsync();
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
+  const theme = useTheme();
   const [ready, setReady] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
 
@@ -32,9 +34,13 @@ export default function TabLayout() {
 
   if (initError) {
     return (
-      <View style={styles.errorContainer}>
-        <Text style={styles.errorTitle}>Initialization Error</Text>
-        <Text style={styles.errorMessage}>{initError}</Text>
+      <View style={[styles.errorContainer, { backgroundColor: theme.background }]}>
+        <Text style={[Typography.title, { color: theme.danger, marginBottom: Spacing.sm }]}>
+          Initialization Error
+        </Text>
+        <Text style={[Typography.body, styles.errorMessage, { color: theme.mutedText }]}>
+          {initError}
+        </Text>
       </View>
     );
   }
@@ -57,18 +63,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
-    backgroundColor: '#fff',
-  },
-  errorTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#c0392b',
-    marginBottom: 8,
+    padding: Spacing.xl,
   },
   errorMessage: {
-    fontSize: 14,
-    color: '#555',
     textAlign: 'center',
   },
 });

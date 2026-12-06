@@ -224,6 +224,7 @@ const styles = StyleSheet.create({
   peerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: Spacing.md,
   },
   peerMain: {

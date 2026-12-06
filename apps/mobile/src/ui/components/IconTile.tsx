@@ -49,6 +49,8 @@ export function IconTile({ label, icon, selected, onPress }: IconTileProps) {
 const styles = StyleSheet.create({
   tile: {
     width: '31%',
+    minWidth: 96,
+    flexGrow: 1,
     minHeight: 84,
     borderRadius: Radius.md,
     padding: Spacing.sm,

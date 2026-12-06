@@ -82,6 +82,8 @@ export interface SyncBleNativeModule {
   sendReceiptNotification(deviceAddress: string, receiptJson: string): boolean;
   sendChunkNotification(deviceAddress: string, chunkJson: string): boolean;
   getNegotiatedMtu(deviceAddress: string): number;
+  startForegroundService(): boolean;
+  stopForegroundService(): void;
 }
 
 export type SyncBleEventsMap = {
@@ -95,6 +97,7 @@ export type SyncBleEventsMap = {
   onInventoryReceived: (event: BleInventoryEvent) => void;
   onAdvertisingStateChanged: (event: BleAdvertisingStateEvent) => void;
   onScanningStateChanged: (event: BleScanningStateEvent) => void;
+  onBluetoothStateChanged: (event: { enabled: boolean }) => void;
 };
 
 const NativeSyncBle = requireOptionalNativeModule<SyncBleNativeModule>('SyncBle');
@@ -142,6 +145,10 @@ class FallbackSyncBleModule implements SyncBleNativeModule {
   getNegotiatedMtu(_deviceAddress: string): number {
     return 23;
   }
+  startForegroundService(): boolean {
+    return false;
+  }
+  stopForegroundService(): void {}
 }
 
 export const SyncBle: SyncBleNativeModule = NativeSyncBle ?? new FallbackSyncBleModule();
@@ -178,5 +185,8 @@ export const BleEvents = {
   },
   addScanningStateListener(listener: (event: BleScanningStateEvent) => void): EventSubscription {
     return emitter?.addListener('onScanningStateChanged', listener) ?? { remove: () => {} };
+  },
+  addBluetoothStateListener(listener: (event: { enabled: boolean }) => void): EventSubscription {
+    return emitter?.addListener('onBluetoothStateChanged', listener) ?? { remove: () => {} };
   },
 };

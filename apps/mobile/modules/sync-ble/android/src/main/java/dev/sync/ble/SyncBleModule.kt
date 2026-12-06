@@ -3,7 +3,10 @@ package dev.sync.ble
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -27,6 +30,17 @@ class SyncBleModule : Module() {
 
     private var serverManager: BleServerManager? = null
     private var clientManager: BleClientManager? = null
+    private var btReceiverRegistered = false
+
+    private val bluetoothStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                val enabled = state == BluetoothAdapter.STATE_ON
+                sendEvent("onBluetoothStateChanged", mapOf("enabled" to enabled))
+            }
+        }
+    }
 
     private fun ensureManagersInitialized() {
         if (serverManager == null) {
@@ -137,8 +151,17 @@ class SyncBleModule : Module() {
             "onReceiptReceived",
             "onInventoryReceived",
             "onAdvertisingStateChanged",
-            "onScanningStateChanged"
+            "onScanningStateChanged",
+            "onBluetoothStateChanged"
         )
+
+        OnCreate {
+            if (!btReceiverRegistered) {
+                val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+                context.registerReceiver(bluetoothStateReceiver, filter)
+                btReceiverRegistered = true
+            }
+        }
 
         Function("isBluetoothSupported") {
             val pm = context.packageManager
@@ -240,7 +263,32 @@ class SyncBleModule : Module() {
             clientManager?.deviceMtus?.get(deviceAddress) ?: 23
         }
 
+        Function("startForegroundService") {
+            try {
+                BleForegroundService.start(context)
+                true
+            } catch (e: Exception) {
+                emitLog("warn", "Failed to start foreground service: ${e.message}")
+                false
+            }
+        }
+
+        Function("stopForegroundService") {
+            try {
+                BleForegroundService.stop(context)
+            } catch (_: Exception) {}
+        }
+
         OnDestroy {
+            if (btReceiverRegistered) {
+                try {
+                    context.unregisterReceiver(bluetoothStateReceiver)
+                } catch (_: Exception) {}
+                btReceiverRegistered = false
+            }
+            try {
+                BleForegroundService.stop(context)
+            } catch (_: Exception) {}
             clientManager?.disconnectAll()
             serverManager?.stopServer()
         }

@@ -106,6 +106,8 @@ export {
   applyIncidentStatusUpdateLww,
 } from './utils/conflictResolution';
 
+export { computeBackoffMs, isRetryDue } from './utils/retry';
+
 // --- Relay Engine ---
 export type {
   RelayQueueItem,

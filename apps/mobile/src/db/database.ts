@@ -34,7 +34,7 @@ import {
 } from './schema';
 
 const DATABASE_NAME = 'sync.db';
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -66,6 +66,13 @@ export const MIGRATIONS: readonly DatabaseMigration[] = [
       ...CREATE_HELP_REQUESTS_INDEXES,
       CREATE_RESOURCES_TABLE,
       ...CREATE_RESOURCES_INDEXES,
+    ],
+  },
+  {
+    version: 4,
+    statements: [
+      `ALTER TABLE sync_queue ADD COLUMN next_retry_at TEXT;`,
+      `ALTER TABLE sync_queue ADD COLUMN last_error TEXT;`,
     ],
   },
 ];

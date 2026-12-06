@@ -12,3 +12,4 @@ export { messageRepository, MessageRepository, type SaveIncomingResult } from '.
 export { relayRepository, RelayRepository } from './repositories/relayRepository';
 export { incidentRepository, IncidentRepository, type IncidentFilters } from './repositories/incidentRepository';
 export { resourceRepository, ResourceRepository } from './repositories/resourceRepository';
+export { outboxRepository, OutboxRepository, type OutboxEntry } from './repositories/outboxRepository';

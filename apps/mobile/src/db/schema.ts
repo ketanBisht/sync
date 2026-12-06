@@ -135,7 +135,9 @@ export const CREATE_SYNC_QUEUE_TABLE = `
     status          TEXT NOT NULL DEFAULT 'pending',
     created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     last_attempt_at TEXT,
-    attempt_count   INTEGER NOT NULL DEFAULT 0
+    attempt_count   INTEGER NOT NULL DEFAULT 0,
+    next_retry_at   TEXT,
+    last_error      TEXT
   );
 ` as const;
 

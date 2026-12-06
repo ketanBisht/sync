@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform } from 'react-native';
+import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import {
   Message,
   MessageReceipt,
@@ -15,6 +15,7 @@ import {
   prepareForRelay,
   relayItemToMessage,
   defaultForwardingPolicy,
+  computeBackoffMs,
   SyncPayloadSchema,
   type SyncPayload,
   type BleSummaryVectorFrame,
@@ -34,6 +35,7 @@ import { deviceRepository } from '../db/repositories/deviceRepository';
 import { relayRepository } from '../db/repositories/relayRepository';
 import { incidentRepository } from '../db/repositories/incidentRepository';
 import { resourceRepository } from '../db/repositories/resourceRepository';
+import { outboxRepository } from '../db/repositories/outboxRepository';
 
 export type {
   BleDiscoveredDevice,
@@ -86,6 +88,10 @@ export class BleService {
   private autoConnectEnabled = true;
   private lastAutoConnectAttempt = new Map<string, number>();
   private summarySyncInFlight = new Set<string>();
+  private manualDisconnects = new Set<string>();
+  private reconnectAttempts = new Map<string, number>();
+  private reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private isFlushingOutbox = false;
 
   private reassembler = new MessageReassembler(30000);
 
@@ -123,9 +129,11 @@ export class BleService {
       this.bluetoothEnabled = SyncBle.isBluetoothEnabled();
       this.permissions = SyncBle.getPermissionsStatus();
       this.setupEventListeners();
+      this.startMaintenanceLoop();
       this.isInitialized = true;
       this.addLog('info', `BLE Service initialized for local device: ${this.localDevice.deviceId.substring(0, 8)}... (${this.localDevice.deviceName})`);
       this.notifyListeners();
+      void this.flushOutbox();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.addLog('error', `Failed to initialize BLE Service: ${msg}`);
@@ -153,17 +161,57 @@ export class BleService {
           mtu: SyncBle.getNegotiatedMtu(event.address),
           connectedAt: Date.now(),
         });
+        this.reconnectAttempts.delete(event.address);
+        const existingTimer = this.reconnectTimers.get(event.address);
+        if (existingTimer) {
+          clearTimeout(existingTimer);
+          this.reconnectTimers.delete(event.address);
+        }
         this.addLog('info', `Peer ${event.address} connected as ${event.role}`);
         if (event.role === 'server') {
           setTimeout(() => {
             void this.sendSummaryVector(event.address);
           }, 800);
         }
+        void this.flushOutbox();
       } else if (event.state === 'disconnected') {
         this.connectedPeers.delete(event.address);
         this.addLog('info', `Peer ${event.address} disconnected (${event.role})`);
+        if (event.role === 'client') {
+          this.scheduleReconnect(event.address);
+        }
       }
       this.notifyListeners();
+    });
+
+    BleEvents.addBluetoothStateListener((event) => {
+      this.bluetoothEnabled = event.enabled;
+      if (!event.enabled) {
+        this.isAdvertising = false;
+        this.isScanning = false;
+        this.lastError = 'Bluetooth was turned OFF. Re-enable Bluetooth to resume mesh.';
+        SyncBle.stopForegroundService();
+        this.addLog('warn', this.lastError);
+      } else {
+        this.lastError = null;
+        this.addLog('info', 'Bluetooth turned ON — resuming outbox flush');
+        void this.flushOutbox();
+      }
+      this.notifyListeners();
+    });
+
+    AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        this.refreshBluetoothStatus();
+        if (!this.hasRequiredPermissions()) {
+          this.lastError = 'Bluetooth permissions were revoked. Please re-grant them.';
+          this.isAdvertising = false;
+          this.isScanning = false;
+        } else {
+          void this.flushOutbox();
+        }
+        this.notifyListeners();
+      }
     });
 
     BleEvents.addServicesDiscoveredListener((event) => {
@@ -568,6 +616,7 @@ export class BleService {
     const ok = SyncBle.startAdvertising(this.localDevice.deviceId, this.localDevice.deviceName);
     if (ok) {
       this.isAdvertising = true;
+      SyncBle.startForegroundService();
       this.addLog('info', 'Started BLE advertising');
     } else {
       this.lastError = 'Failed to start BLE advertising. Check Diagnostics logs.';
@@ -579,6 +628,9 @@ export class BleService {
   public stopAdvertising(): void {
     SyncBle.stopAdvertising();
     this.isAdvertising = false;
+    if (!this.isScanning) {
+      SyncBle.stopForegroundService();
+    }
     this.addLog('info', 'Stopped BLE advertising');
     this.notifyListeners();
   }
@@ -601,6 +653,7 @@ export class BleService {
     const ok = SyncBle.startScanning();
     if (ok) {
       this.isScanning = true;
+      SyncBle.startForegroundService();
       this.addLog('info', 'Started BLE scanning');
     } else {
       this.lastError = 'Failed to start BLE scanning. Check Diagnostics logs.';
@@ -612,6 +665,9 @@ export class BleService {
   public stopScanning(): void {
     SyncBle.stopScanning();
     this.isScanning = false;
+    if (!this.isAdvertising) {
+      SyncBle.stopForegroundService();
+    }
     this.addLog('info', 'Stopped BLE scanning');
     this.notifyListeners();
   }
@@ -665,6 +721,9 @@ export class BleService {
     await relayRepository.enqueue(relayItem);
     this.diagnostics.relayQueueCount = await relayRepository.getQueueCount();
 
+    const outboxPayload = JSON.stringify({ message, relayItem });
+    await outboxRepository.enqueue(messageId, 'broadcast_message', messageId, outboxPayload);
+
     let sentTo = 0;
     let failed = 0;
     for (const [address, peer] of this.connectedPeers.entries()) {
@@ -680,7 +739,13 @@ export class BleService {
       }
     }
 
-    await messageRepository.updateMessageStatus(messageId, sentTo > 0 ? 'sent' : 'pending');
+    if (sentTo > 0) {
+      await outboxRepository.markCompleted(messageId);
+      await messageRepository.updateMessageStatus(messageId, 'sent');
+    } else {
+      await outboxRepository.markAttemptFailed(messageId, 0, 'No connected peers available yet');
+      await messageRepository.updateMessageStatus(messageId, 'pending');
+    }
     this.notifyListeners();
     return { messageId, sentTo, failed };
   }
@@ -716,12 +781,19 @@ export class BleService {
   }
 
   public connect(address: string): boolean {
+    this.manualDisconnects.delete(address);
     this.lastError = null;
     this.addLog('info', `Connecting to ${address}...`);
     return SyncBle.connect(address);
   }
 
   public disconnect(address: string): void {
+    this.manualDisconnects.add(address);
+    const timer = this.reconnectTimers.get(address);
+    if (timer) {
+      clearTimeout(timer);
+      this.reconnectTimers.delete(address);
+    }
     this.addLog('info', `Disconnecting from ${address}...`);
     SyncBle.disconnect(address);
   }
@@ -909,6 +981,82 @@ export class BleService {
 
     this.addLog('info', `Relayed ${item.messageId.substring(0, 8)}... (hop ${item.hopCount}) to ${peerAddress}`);
     return true;
+  }
+
+  private startMaintenanceLoop(): void {
+    setInterval(() => {
+      const before = this.reassembler.getActiveTransferCount();
+      this.reassembler.cleanupStaleTransfers();
+      const after = this.reassembler.getActiveTransferCount();
+      if (before > after) {
+        this.diagnostics.failedCount += before - after;
+        this.addLog('warn', `Cleaned up ${before - after} timed-out chunk reassembly transfer(s)`);
+      }
+      void relayRepository.purgeAndEnforceCap();
+      void this.flushOutbox();
+    }, 15_000);
+  }
+
+  private scheduleReconnect(address: string): void {
+    if (this.manualDisconnects.has(address)) return;
+    if (!this.autoConnectEnabled || !this.bluetoothEnabled || !this.hasRequiredPermissions()) return;
+    if (this.reconnectTimers.has(address)) return;
+
+    const attempt = this.reconnectAttempts.get(address) ?? 0;
+    if (attempt >= 5) {
+      this.addLog('warn', `Max reconnect attempts reached for ${address}`);
+      return;
+    }
+
+    const delayMs = computeBackoffMs(attempt, 2000, 30_000);
+    this.reconnectAttempts.set(address, attempt + 1);
+    this.addLog('info', `Scheduling reconnect to ${address} in ${Math.round(delayMs / 1000)}s (attempt ${attempt + 1})`);
+
+    const timer = setTimeout(() => {
+      this.reconnectTimers.delete(address);
+      if (!this.connectedPeers.has(address) && this.bluetoothEnabled && !this.manualDisconnects.has(address)) {
+        SyncBle.connect(address);
+      }
+    }, delayMs);
+    this.reconnectTimers.set(address, timer);
+  }
+
+  public async flushOutbox(): Promise<void> {
+    if (this.isFlushingOutbox) return;
+    if (this.connectedPeers.size === 0 || !this.bluetoothEnabled) return;
+
+    this.isFlushingOutbox = true;
+    try {
+      const dueItems = await outboxRepository.getDueItems();
+      for (const entry of dueItems) {
+        try {
+          const parsed = JSON.parse(entry.payload) as { relayItem?: RelayQueueItem };
+          if (!parsed.relayItem) {
+            await outboxRepository.markCompleted(entry.queueId);
+            continue;
+          }
+          let sentAny = false;
+          for (const [address, peer] of this.connectedPeers.entries()) {
+            const ok = await this.transmitRelayItem(address, parsed.relayItem);
+            if (ok) {
+              sentAny = true;
+              await relayRepository.markRelayedToPeer(entry.entityId, peer.nodeId || address);
+            }
+          }
+          if (sentAny) {
+            await outboxRepository.markCompleted(entry.queueId);
+            await messageRepository.updateMessageStatus(entry.entityId, 'sent');
+          } else {
+            await outboxRepository.markAttemptFailed(entry.queueId, entry.attemptCount, 'Chunk transfer failed');
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await outboxRepository.markAttemptFailed(entry.queueId, entry.attemptCount, msg);
+        }
+      }
+    } finally {
+      this.isFlushingOutbox = false;
+    }
   }
 
   public clearLogs(): void {

@@ -175,7 +175,7 @@ export default function HomeScreen() {
 
       <View style={styles.quickRow}>
         <TouchableOpacity
-          onPress={() => router.push('/incidents' as any)}
+          onPress={() => router.push('/report-incident' as any)}
           activeOpacity={0.8}
           accessibilityRole="button"
           style={[
@@ -242,7 +242,12 @@ export default function HomeScreen() {
                 incident={entry.incident}
                 deliveryState={entry.deliveryState}
                 hopCount={entry.hopCount}
-                onPress={() => router.push('/incidents' as any)}
+                onPress={() =>
+                  router.push({
+                    pathname: '/incident/[id]' as any,
+                    params: { id: entry.incident.incidentId },
+                  })
+                }
               />
             ))}
           </View>

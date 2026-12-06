@@ -33,10 +33,11 @@ import {
   CREATE_RESOURCES_INDEXES,
   CREATE_MESH_EVENT_LOGS_TABLE,
   CREATE_MESH_EVENT_LOGS_INDEXES,
+  CREATE_SYNC_STATE_TABLE,
 } from './schema';
 
 const DATABASE_NAME = 'sync.db';
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -82,6 +83,14 @@ export const MIGRATIONS: readonly DatabaseMigration[] = [
     statements: [
       CREATE_MESH_EVENT_LOGS_TABLE,
       ...CREATE_MESH_EVENT_LOGS_INDEXES,
+    ],
+  },
+  {
+    version: 6,
+    statements: [
+      `ALTER TABLE incidents ADD COLUMN synced INTEGER NOT NULL DEFAULT 0;`,
+      `ALTER TABLE messages ADD COLUMN synced INTEGER NOT NULL DEFAULT 0;`,
+      CREATE_SYNC_STATE_TABLE,
     ],
   },
 ];

@@ -44,6 +44,7 @@ export const CREATE_INCIDENTS_TABLE = `
     status       TEXT NOT NULL DEFAULT 'reported',
     reporter_id  TEXT NOT NULL,
     updated_by   TEXT,
+    synced       INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (reporter_id) REFERENCES devices (device_id) ON DELETE RESTRICT
   );
 ` as const;
@@ -70,6 +71,7 @@ export const CREATE_MESSAGES_TABLE = `
     hop_count      INTEGER NOT NULL DEFAULT 0,
     max_hops       INTEGER NOT NULL DEFAULT 10,
     message_status TEXT NOT NULL DEFAULT 'pending',
+    synced         INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (incident_id) REFERENCES incidents (incident_id) ON DELETE SET NULL,
     FOREIGN KEY (sender_id)   REFERENCES devices   (device_id)   ON DELETE RESTRICT
   );
@@ -241,6 +243,15 @@ export const CREATE_MESH_EVENT_LOGS_INDEXES = [
   `CREATE INDEX IF NOT EXISTS idx_mesh_logs_type ON mesh_event_logs (event_type, message_id);`,
 ] as const;
 
+export const CREATE_SYNC_STATE_TABLE = `
+  CREATE TABLE IF NOT EXISTS sync_state (
+    key            TEXT PRIMARY KEY,
+    last_synced_at TEXT,
+    cursor         TEXT,
+    updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  );
+` as const;
+
 // ---------------------------------------------------------------------------
 
 /** All DDL statements in initialization order */
@@ -267,5 +278,6 @@ export const ALL_SCHEMA_STATEMENTS: readonly string[] = [
   ...CREATE_RESOURCES_INDEXES,
   CREATE_MESH_EVENT_LOGS_TABLE,
   ...CREATE_MESH_EVENT_LOGS_INDEXES,
+  CREATE_SYNC_STATE_TABLE,
 ];
 

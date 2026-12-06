@@ -98,65 +98,64 @@ npm run typecheck
 
 | Document | Description |
 |----------|-------------|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System layers, GATT chunking, relay Mermaid diagrams & report notes |
+| [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) | Step-by-step evaluation experiments for graphs & metrics |
 | [`docs/system-overview.md`](docs/system-overview.md) | Problem statement, objectives, and requirements |
-| [`docs/architecture.md`](docs/architecture.md) | System and app architecture |
+| [`docs/architecture.md`](docs/architecture.md) | Initial Phase 1 architecture notes |
 | [`docs/database-design.md`](docs/database-design.md) | SQLite schema and persistence strategy |
 | [`docs/data-models.md`](docs/data-models.md) | TypeScript interfaces and Zod schemas |
 | [`docs/ble-communication-protocol.md`](docs/ble-communication-protocol.md) | BLE protocol design |
 
 ---
 
-## Current Project Status: Phase 2 Complete
+## Current Project Status: Phases 1–5 Complete
 
-- ✅ **Phase 1**: Monorepo foundation, data models, Zod validation schemas, SQLite persistence schema, 5 technical documents, and 42 unit tests.
-- ✅ **Phase 2**: Native Kotlin Android BLE Communication Engine (`modules/sync-ble`), GATT server/client managers, MTU negotiation, sequential chunk framing/reassembly (`bleFramer`), transactional persistence with deduplication, ACK handshakes, 3 testing screens (Discovery, Messaging, Diagnostics), and 55 unit tests.
+- ✅ **Multi-Hop Relay**: Pure TypeScript relay engine (`@sync/shared`), `relay_queue` + `relay_peer_state`, summary-vector exchange on connect, priority-ordered epidemic flooding, TTL/hop expiry, queue cap eviction, and auto-connect with cooldown.
+- ✅ **Incidents & Resources**: Typed `Incident`, `HelpRequest`, and `Resource` payloads, Last-Writer-Wins `(timestamp, nodeId)` conflict resolution, GPS via `expo-location` with manual fallback, Incidents & Resources screens, and Quick SOS incident creation.
+- ✅ **Reliability**: Persistent SQLite outbox (`sync_queue`) surviving restarts, exponential backoff retry, auto-reconnect on drop, Bluetooth/permission state recovery, and Android BLE Foreground Service (`BleForegroundService.kt`).
+- ✅ **Logging & Evaluation**: Structured `mesh_event_logs` in SQLite, Diagnostics metrics + CSV/JSON export, `scripts/analyze.mjs` SVG chart generator, and `docs/EXPERIMENTS.md`.
+- ✅ **Backend Sync Readiness**: `synced` flags on `incidents`/`messages` and `sync_state` cursor table (schema only).
 
 ---
 
-## Testing on Two Physical Android Devices (Phase 2 Prototype)
+## Building the Android APK with EAS (Cloud Build)
 
-To test offline BLE communication between two physical Android devices:
+No local Android Studio is required:
 
-### 1. Build and Install Development Build
-Ensure Android Studio / Android SDK is configured with ADB connected:
 ```bash
-# In apps/mobile, generate native project and install on connected device:
+# 1. Build shared package first (required before EAS upload)
+npm run shared:build
+
+# 2. Trigger EAS cloud preview APK build
 cd apps/mobile
-npx expo run:android
+npx eas-cli@latest build --profile preview --platform android
 ```
-Install the resulting build onto **both Device A and Device B**.
 
-### 2. Configure Pure Offline Environment
-- Put **both Device A and Device B into Flight Mode** (Airplane Mode).
-- Re-enable **Bluetooth** only on both devices.
-- Verify Wi-Fi and Mobile Data are **completely disabled**.
+Download the generated `.apk` from the Expo EAS dashboard link and install it on your test Android phones.
 
-### 3. Step-by-Step Test Procedure
-1. **Device A (Peripheral)**:
-   - Open SYNC app -> Navigate to **Discovery** tab.
-   - Tap **"Start Advertising"**.
-   - Note the Node UUID displayed on screen.
-2. **Device B (Central)**:
-   - Open SYNC app -> Navigate to **Discovery** tab.
-   - Tap **"Start Scanning"**.
-   - Within 2–5 seconds, Device A will appear in the **Discovered SYNC Peers** list with RSSI and Node UUID.
-   - Tap **"Connect"** next to Device A.
-   - Both devices will transition to **CONNECTED** status, negotiate MTU (up to 512 bytes), and discover characteristics.
-3. **Message Dispatch & Persistence (B → A)**:
-   - On Device B, switch to the **Messaging** tab.
-   - Device A is auto-selected as target peer.
-   - Select preset **"SOS Medical"** or type a message, then tap **"Dispatch Emergency Message via BLE"**.
-   - Device B chunks payload, writes sequentially to Device A, and awaits ACK.
-   - Device A reassembles chunks, verifies against Zod schema, checks for duplicates, and commits to SQLite.
-   - Device A sends back an ACK receipt. Device B displays **"Message transferred and acknowledged by peer!"**.
-4. **Reverse Transfer (A → B)**:
-   - Repeat the messaging flow from Device A to Device B.
-5. **Duplicate Rejection Verification**:
-   - Resend the exact same message.
-   - Receiving device detects existing `message_id`, increments **"Duplicates Rejected"** counter on Diagnostics tab, and does not insert duplicate.
-6. **Persistence Across Restart**:
-   - Force-close the app on Device A and reopen it.
-   - All received emergency messages remain intact in SQLite.
+---
+
+## Three-Phone Multi-Hop Demo (A – B – C)
+
+1. **Offline Setup**: Put Phones **A**, **B**, and **C** in **Airplane Mode**, then turn **Bluetooth ON** on all three. Grant Bluetooth & Location permissions when prompted.
+2. **Physical Placement**: Place **A** and **C** out of direct BLE range (e.g., ~15–20 m apart or separated by rooms). Place **B** midway so **B** can see both **A** and **C**.
+3. **Start Mesh**: On all three phones, go to **Discovery** and tap **Start Advertising** + **Start Scanning** (keep **Auto-Link: ON**). Verify `A ↔ B` and `B ↔ C` show in **Active Connections** (and A does not connect directly to C).
+4. **Create Incident (A → B → C)**:
+   - On **Phone A**, open **Incidents → + Report** (or tap **QUICK SOS** on Discovery), fill details, and submit.
+   - Phone B receives it (hop 1), stores it in `relay_queue`, and forwards it to Phone C (hop 2).
+   - Open **Incidents** on **Phone C** to verify the incident appears.
+5. **Propagate Status Update (C → B → A)**:
+   - On **Phone C**, tap the incident and change status from `REPORTED` → `RESPONDING`.
+   - Phone C broadcasts `INCIDENT_STATUS_UPDATE`, which relays through **B** back to **A** using Last-Writer-Wins.
+   - Verify **Phone A**'s incident status updates to `RESPONDING`.
+6. **Restart Persistence**:
+   - With Phone C temporarily out of range (or Bluetooth off), create a new Incident on Phone A, then force-close Phone A and reopen it.
+   - Reconnect Phone B/C and verify the queued message/incident still delivers from `sync_queue` / `relay_queue`.
+7. **Export Evaluation Logs**:
+   - Open **Diagnostics** on any phone → tap **Export Logs (JSON)** → transfer to your laptop → run:
+   ```bash
+   node scripts/analyze.mjs exported-logs.json --out-dir ./analysis-out
+   ```
 
 ---
 

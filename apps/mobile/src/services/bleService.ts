@@ -36,6 +36,7 @@ import { relayRepository } from '../db/repositories/relayRepository';
 import { incidentRepository } from '../db/repositories/incidentRepository';
 import { resourceRepository } from '../db/repositories/resourceRepository';
 import { outboxRepository } from '../db/repositories/outboxRepository';
+import { eventLogRepository, type MeshEventType } from '../db/repositories/eventLogRepository';
 
 export type {
   BleDiscoveredDevice,
@@ -168,6 +169,7 @@ export class BleService {
           this.reconnectTimers.delete(event.address);
         }
         this.addLog('info', `Peer ${event.address} connected as ${event.role}`);
+        this.recordMeshEvent('connect', { peerId: discovered?.deviceId || event.address, rssi: discovered?.rssi ?? null });
         if (event.role === 'server') {
           setTimeout(() => {
             void this.sendSummaryVector(event.address);
@@ -177,6 +179,7 @@ export class BleService {
       } else if (event.state === 'disconnected') {
         this.connectedPeers.delete(event.address);
         this.addLog('info', `Peer ${event.address} disconnected (${event.role})`);
+        this.recordMeshEvent('disconnect', { peerId: event.address });
         if (event.role === 'client') {
           this.scheduleReconnect(event.address);
         }
@@ -320,6 +323,13 @@ export class BleService {
 
     if (saveResult.isDuplicate) {
       this.diagnostics.duplicatesRejectedCount++;
+      this.recordMeshEvent('duplicate_dropped', {
+        peerId: peerNodeId,
+        messageId: (parsed as any)?.messageId ?? null,
+        hopCount: (parsed as any)?.hopCount ?? null,
+        payloadSize: payloadString.length,
+        rssi: this.discoveredDevices.get(senderAddress)?.rssi ?? null,
+      });
       this.addLog('warn', `Duplicate message rejected (messageId: ${(parsed as any)?.messageId})`);
 
       // Acknowledge anyway so sender knows the message has been resolved
@@ -343,6 +353,13 @@ export class BleService {
     }
 
     this.diagnostics.persistedCount++;
+    this.recordMeshEvent('received', {
+      peerId: peerNodeId,
+      messageId: (parsed as any)?.messageId ?? null,
+      hopCount: (parsed as any)?.hopCount ?? null,
+      payloadSize: payloadString.length,
+      rssi: this.discoveredDevices.get(senderAddress)?.rssi ?? null,
+    });
     this.addLog('info', `Message successfully persisted in SQLite! Sending ACK to ${senderAddress}`);
 
     // Send ACK back to sender
@@ -401,6 +418,11 @@ export class BleService {
     }
 
     this.diagnostics.ackReceivedCount++;
+    this.recordMeshEvent('acked', {
+      peerId: senderAddress,
+      messageId: receipt.messageId,
+      rssi: this.discoveredDevices.get(senderAddress)?.rssi ?? null,
+    });
     this.addLog('info', `ACK confirmed by peer ${senderAddress} for message ${receipt.messageId.substring(0, 8)}...`);
 
     // Record receipt in SQLite
@@ -468,6 +490,11 @@ export class BleService {
 
     // 2. Persist locally in SQLite before network dispatch
     await messageRepository.saveOutgoingMessage(message);
+    this.recordMeshEvent('created', {
+      messageId,
+      hopCount: 0,
+      payloadSize: message.payload.length,
+    });
 
     // Also store broadcast messages in relay queue so future peers can sync via summary vector
     if (message.recipientId === null) {
@@ -508,6 +535,13 @@ export class BleService {
     }
 
     this.diagnostics.sentCount++;
+    this.recordMeshEvent('sent', {
+      peerId: peerInfo.nodeId || recipientAddress,
+      messageId,
+      hopCount: message.hopCount,
+      payloadSize: message.payload.length,
+      rssi: this.discoveredDevices.get(recipientAddress)?.rssi ?? null,
+    });
     if (message.recipientId === null) {
       const targetNodeId = peerInfo.nodeId || recipientAddress;
       await relayRepository.markRelayedToPeer(messageId, targetNodeId);
@@ -717,6 +751,11 @@ export class BleService {
     };
 
     await messageRepository.saveOutgoingMessage(message);
+    this.recordMeshEvent('created', {
+      messageId,
+      hopCount: 0,
+      payloadSize: message.payload.length,
+    });
     const relayItem = prepareForRelay(message, this.localDevice.deviceId, false);
     await relayRepository.enqueue(relayItem);
     this.diagnostics.relayQueueCount = await relayRepository.getQueueCount();
@@ -732,6 +771,13 @@ export class BleService {
         sentTo++;
         this.diagnostics.sentCount++;
         const peerNodeId = peer.nodeId || address;
+        this.recordMeshEvent('sent', {
+          peerId: peerNodeId,
+          messageId,
+          hopCount: 0,
+          payloadSize: message.payload.length,
+          rssi: this.discoveredDevices.get(address)?.rssi ?? null,
+        });
         await relayRepository.markRelayedToPeer(messageId, peerNodeId);
       } else {
         failed++;
@@ -980,6 +1026,13 @@ export class BleService {
     }
 
     this.addLog('info', `Relayed ${item.messageId.substring(0, 8)}... (hop ${item.hopCount}) to ${peerAddress}`);
+    this.recordMeshEvent('relayed', {
+      peerId: peerInfo.nodeId || peerAddress,
+      messageId: item.messageId,
+      hopCount: item.hopCount,
+      payloadSize: item.payload.length,
+      rssi: this.discoveredDevices.get(peerAddress)?.rssi ?? null,
+    });
     return true;
   }
 
@@ -1062,6 +1115,30 @@ export class BleService {
   public clearLogs(): void {
     this.diagnostics.logs = [];
     this.notifyListeners();
+  }
+
+  private recordMeshEvent(
+    eventType: MeshEventType,
+    details: {
+      peerId?: string | null;
+      messageId?: string | null;
+      hopCount?: number | null;
+      payloadSize?: number | null;
+      rssi?: number | null;
+    } = {}
+  ): void {
+    const localNodeId = this.localDevice?.deviceId ?? 'uninitialized';
+    const batteryLevel = this.localDevice?.batteryLevel ?? null;
+    void eventLogRepository.logEvent({
+      localNodeId,
+      peerId: details.peerId ?? null,
+      eventType,
+      messageId: details.messageId ?? null,
+      hopCount: details.hopCount ?? null,
+      payloadSize: details.payloadSize ?? null,
+      rssi: details.rssi ?? null,
+      batteryLevel,
+    });
   }
 
   private addLog(level: 'debug' | 'info' | 'warn' | 'error', message: string): void {

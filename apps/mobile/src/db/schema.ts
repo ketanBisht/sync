@@ -221,6 +221,26 @@ export const CREATE_RESOURCES_INDEXES = [
   `CREATE INDEX IF NOT EXISTS idx_resources_kind ON resources (kind, updated_at DESC);`,
 ] as const;
 
+export const CREATE_MESH_EVENT_LOGS_TABLE = `
+  CREATE TABLE IF NOT EXISTS mesh_event_logs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp     TEXT NOT NULL,
+    local_node_id TEXT NOT NULL,
+    peer_id       TEXT,
+    event_type    TEXT NOT NULL,
+    message_id    TEXT,
+    hop_count     INTEGER,
+    payload_size  INTEGER,
+    rssi          INTEGER,
+    battery_level INTEGER
+  );
+` as const;
+
+export const CREATE_MESH_EVENT_LOGS_INDEXES = [
+  `CREATE INDEX IF NOT EXISTS idx_mesh_logs_time ON mesh_event_logs (timestamp DESC);`,
+  `CREATE INDEX IF NOT EXISTS idx_mesh_logs_type ON mesh_event_logs (event_type, message_id);`,
+] as const;
+
 // ---------------------------------------------------------------------------
 
 /** All DDL statements in initialization order */
@@ -245,5 +265,7 @@ export const ALL_SCHEMA_STATEMENTS: readonly string[] = [
   ...CREATE_HELP_REQUESTS_INDEXES,
   CREATE_RESOURCES_TABLE,
   ...CREATE_RESOURCES_INDEXES,
+  CREATE_MESH_EVENT_LOGS_TABLE,
+  ...CREATE_MESH_EVENT_LOGS_INDEXES,
 ];
 

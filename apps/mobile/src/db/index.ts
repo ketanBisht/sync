@@ -13,3 +13,10 @@ export { relayRepository, RelayRepository } from './repositories/relayRepository
 export { incidentRepository, IncidentRepository, type IncidentFilters } from './repositories/incidentRepository';
 export { resourceRepository, ResourceRepository } from './repositories/resourceRepository';
 export { outboxRepository, OutboxRepository, type OutboxEntry } from './repositories/outboxRepository';
+export {
+  eventLogRepository,
+  EventLogRepository,
+  type MeshEventLog,
+  type MeshEventType,
+  type MeshEvaluationMetrics,
+} from './repositories/eventLogRepository';

@@ -7,26 +7,53 @@ import {
   ScrollView,
   Alert,
   Platform,
+  Share,
   useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '@/constants/theme';
 import { bleService, BleServiceDiagnostics } from '@/services/bleService';
 import { messageRepository } from '@/db/repositories/messageRepository';
+import {
+  eventLogRepository,
+  type MeshEvaluationMetrics,
+} from '@/db/repositories/eventLogRepository';
 
 export default function DiagnosticsScreen() {
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
 
   const [diag, setDiag] = useState<BleServiceDiagnostics>(bleService.getDiagnostics());
+  const [metrics, setMetrics] = useState<MeshEvaluationMetrics | null>(null);
   const [filterLevel, setFilterLevel] = useState<'all' | 'info' | 'warn' | 'error'>('all');
 
   useEffect(() => {
+    let mounted = true;
+    const refreshMetrics = () => {
+      eventLogRepository.getEvaluationMetrics().then((m) => {
+        if (mounted) setMetrics(m);
+      });
+    };
+    refreshMetrics();
     const unsubscribe = bleService.subscribe(() => {
       setDiag(bleService.getDiagnostics());
+      refreshMetrics();
     });
-    return unsubscribe;
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
   }, []);
+
+  const handleExportCsv = async () => {
+    const csv = await eventLogRepository.exportCsv();
+    await Share.share({ message: csv, title: 'SYNC Event Logs (CSV)' });
+  };
+
+  const handleExportJson = async () => {
+    const json = await eventLogRepository.exportJson();
+    await Share.share({ message: json, title: 'SYNC Event Logs (JSON)' });
+  };
 
   const handleClearLogs = () => {
     bleService.clearLogs();
@@ -98,6 +125,34 @@ export default function DiagnosticsScreen() {
             <Text style={[styles.metricValue, { color: '#8e44ad' }]}>{diag.relayQueueCount}</Text>
             <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Relay Queue</Text>
           </View>
+
+          <View style={[styles.metricCard, { backgroundColor: colors.backgroundElement }]}>
+            <Text style={[styles.metricValue, { color: '#27ae60' }]}>
+              {metrics ? `${Math.round(metrics.deliveryRatio * 100)}%` : '0%'}
+            </Text>
+            <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Delivery Ratio</Text>
+          </View>
+
+          <View style={[styles.metricCard, { backgroundColor: colors.backgroundElement }]}>
+            <Text style={[styles.metricValue, { color: '#2980b9' }]}>
+              {metrics?.avgLatencyMs !== null && metrics?.avgLatencyMs !== undefined ? `${metrics.avgLatencyMs}ms` : '—'}
+            </Text>
+            <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Avg ACK Latency</Text>
+          </View>
+        </View>
+
+        {/* Export Row */}
+        <View style={styles.actionsRow}>
+          <TouchableOpacity
+            style={[styles.actionBtn, { backgroundColor: '#2980b9' }]}
+            onPress={() => void handleExportCsv()}>
+            <Text style={styles.actionBtnText}>Export Logs (CSV)</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.actionBtn, { backgroundColor: '#16a085' }]}
+            onPress={() => void handleExportJson()}>
+            <Text style={styles.actionBtnText}>Export Logs (JSON)</Text>
+          </TouchableOpacity>
         </View>
 
         {/* Actions Row */}

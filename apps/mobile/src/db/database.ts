@@ -31,10 +31,12 @@ import {
   CREATE_HELP_REQUESTS_INDEXES,
   CREATE_RESOURCES_TABLE,
   CREATE_RESOURCES_INDEXES,
+  CREATE_MESH_EVENT_LOGS_TABLE,
+  CREATE_MESH_EVENT_LOGS_INDEXES,
 } from './schema';
 
 const DATABASE_NAME = 'sync.db';
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -73,6 +75,13 @@ export const MIGRATIONS: readonly DatabaseMigration[] = [
     statements: [
       `ALTER TABLE sync_queue ADD COLUMN next_retry_at TEXT;`,
       `ALTER TABLE sync_queue ADD COLUMN last_error TEXT;`,
+    ],
+  },
+  {
+    version: 5,
+    statements: [
+      CREATE_MESH_EVENT_LOGS_TABLE,
+      ...CREATE_MESH_EVENT_LOGS_INDEXES,
     ],
   },
 ];

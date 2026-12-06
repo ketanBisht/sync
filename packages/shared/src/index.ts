@@ -58,13 +58,39 @@ export {
   SYNC_CHARACTERISTICS,
   SYNC_MANUFACTURER_ID,
   PROTOCOL_VERSION,
+  DEFAULT_RELAY_QUEUE_CAP,
+  AUTO_CONNECT_COOLDOWN_MS,
+  PRIORITY_WEIGHTS,
 } from './constants/protocol';
 
 // --- Utilities ---
 export {
   createFrames,
+  createSummaryVectorFrame,
   isValidChunkFrame,
+  isSummaryVectorFrame,
   MessageReassembler,
   type BleChunkFrame,
+  type BleSummaryVectorFrame,
 } from './utils/bleFramer';
+
+// --- Relay Engine ---
+export type {
+  RelayQueueItem,
+  PeerRelayState,
+  LocalRelayState,
+  ForwardingPolicy,
+} from './relay/types';
+export {
+  isMessageExpired,
+  shouldAcceptForRelay,
+  prepareForRelay,
+  relayItemToMessage,
+  purgeExpired,
+  sortByForwardingPriority,
+  enforceQueueCap,
+  computeSummaryVectorDiff,
+  EpidemicForwardingPolicy,
+  defaultForwardingPolicy,
+} from './relay/relayEngine';
 

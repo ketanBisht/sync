@@ -21,12 +21,40 @@
 
 import * as SQLite from 'expo-sqlite';
 import { Platform } from 'react-native';
-import { ALL_SCHEMA_STATEMENTS } from './schema';
+import {
+  ALL_SCHEMA_STATEMENTS,
+  CREATE_RELAY_QUEUE_TABLE,
+  CREATE_RELAY_QUEUE_INDEXES,
+  CREATE_RELAY_PEER_STATE_TABLE,
+  CREATE_RELAY_PEER_STATE_INDEXES,
+} from './schema';
 
 const DATABASE_NAME = 'sync.db';
+export const CURRENT_SCHEMA_VERSION = 2;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+export interface DatabaseMigration {
+  version: number;
+  statements: readonly string[];
+}
+
+export const MIGRATIONS: readonly DatabaseMigration[] = [
+  {
+    version: 1,
+    statements: ALL_SCHEMA_STATEMENTS,
+  },
+  {
+    version: 2,
+    statements: [
+      CREATE_RELAY_QUEUE_TABLE,
+      ...CREATE_RELAY_QUEUE_INDEXES,
+      CREATE_RELAY_PEER_STATE_TABLE,
+      ...CREATE_RELAY_PEER_STATE_INDEXES,
+    ],
+  },
+];
 
 async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
   // Enable Write-Ahead Logging on native platforms for concurrent reads
@@ -37,12 +65,30 @@ async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
   // Enable foreign key enforcement (disabled by default in SQLite)
   await db.execAsync('PRAGMA foreign_keys = ON;');
 
-  // Create all tables and indexes in a single transaction
-  await db.withTransactionAsync(async () => {
-    for (const statement of ALL_SCHEMA_STATEMENTS) {
-      await db.execAsync(statement);
+  const versionRow = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version;');
+  const currentVersion = versionRow?.user_version ?? 0;
+
+  if (currentVersion === 0) {
+    // Fresh or pre-migration database: apply full idempotent schema and jump to latest version
+    await db.withTransactionAsync(async () => {
+      for (const statement of ALL_SCHEMA_STATEMENTS) {
+        await db.execAsync(statement);
+      }
+      await db.execAsync(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
+    });
+    return;
+  }
+
+  for (const migration of MIGRATIONS) {
+    if (migration.version > currentVersion) {
+      await db.withTransactionAsync(async () => {
+        for (const statement of migration.statements) {
+          await db.execAsync(statement);
+        }
+        await db.execAsync(`PRAGMA user_version = ${migration.version};`);
+      });
     }
-  });
+  }
 }
 
 /**

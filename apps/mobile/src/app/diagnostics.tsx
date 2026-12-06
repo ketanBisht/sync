@@ -88,6 +88,16 @@ export default function DiagnosticsScreen() {
             <Text style={[styles.metricValue, { color: '#c0392b' }]}>{diag.failedCount}</Text>
             <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Transfers Failed</Text>
           </View>
+
+          <View style={[styles.metricCard, { backgroundColor: colors.backgroundElement }]}>
+            <Text style={[styles.metricValue, { color: '#2980b9' }]}>{diag.relayedCount}</Text>
+            <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Messages Relayed</Text>
+          </View>
+
+          <View style={[styles.metricCard, { backgroundColor: colors.backgroundElement }]}>
+            <Text style={[styles.metricValue, { color: '#8e44ad' }]}>{diag.relayQueueCount}</Text>
+            <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Relay Queue</Text>
+          </View>
         </View>
 
         {/* Actions Row */}

@@ -309,11 +309,22 @@ export default function DiscoveryScreen() {
           </View>
           <View style={styles.meshStatusDivider} />
           <View style={styles.meshStatusItem}>
-            <Text style={[styles.meshStatusValue, { color: status.isAdvertising || status.isScanning ? '#27ae60' : '#7f8c8d' }]}>
-              {status.isAdvertising && status.isScanning ? 'FULL' : status.isAdvertising ? 'ADV' : status.isScanning ? 'SCAN' : 'IDLE'}
-            </Text>
-            <Text style={[styles.meshStatusLabel, { color: colors.textSecondary }]}>Radio</Text>
+            <Text style={[styles.meshStatusValue, { color: '#8e44ad' }]}>{status.relayQueueCount}</Text>
+            <Text style={[styles.meshStatusLabel, { color: colors.textSecondary }]}>Relay Queue</Text>
           </View>
+          <View style={styles.meshStatusDivider} />
+          <TouchableOpacity
+            style={styles.meshStatusItem}
+            onPress={() => bleService.setAutoConnectEnabled(!status.autoConnectEnabled)}>
+            <Text
+              style={[
+                styles.meshStatusValue,
+                { color: status.autoConnectEnabled ? '#27ae60' : '#7f8c8d' },
+              ]}>
+              {status.autoConnectEnabled ? 'ON' : 'OFF'}
+            </Text>
+            <Text style={[styles.meshStatusLabel, { color: colors.textSecondary }]}>Auto-Link</Text>
+          </TouchableOpacity>
         </View>
 
         {/* Connected Peers (Server & Client) */}

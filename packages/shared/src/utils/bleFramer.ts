@@ -3,6 +3,8 @@ import { PROTOCOL_VERSION } from '../constants/protocol';
 export interface BleChunkFrame {
   /** Protocol version */
   v: number;
+  /** Optional frame type discriminator (omitted or 'chunk' for data chunks) */
+  type?: 'chunk';
   /** Transfer identifier */
   tid: string;
   /** Target message ID */
@@ -13,6 +15,48 @@ export interface BleChunkFrame {
   total: number;
   /** Chunk payload string */
   data: string;
+}
+
+export interface BleSummaryVectorFrame {
+  /** Protocol version */
+  v: number;
+  /** Frame type discriminator */
+  type: 'summary_vector';
+  /** Originating node UUID */
+  senderNodeId: string;
+  /** Known unexpired message IDs held by sender */
+  messageIds: string[];
+}
+
+/**
+ * Creates a summary-vector frame advertising which messageIds this node holds.
+ */
+export function createSummaryVectorFrame(
+  senderNodeId: string,
+  messageIds: string[]
+): BleSummaryVectorFrame {
+  return {
+    v: PROTOCOL_VERSION,
+    type: 'summary_vector',
+    senderNodeId,
+    messageIds: Array.from(new Set(messageIds)),
+  };
+}
+
+/**
+ * Validates whether a raw object is a BleSummaryVectorFrame.
+ */
+export function isSummaryVectorFrame(obj: unknown): obj is BleSummaryVectorFrame {
+  if (typeof obj !== 'object' || obj === null) return false;
+  const frame = obj as Partial<BleSummaryVectorFrame>;
+  return (
+    typeof frame.v === 'number' &&
+    frame.type === 'summary_vector' &&
+    typeof frame.senderNodeId === 'string' &&
+    frame.senderNodeId.length > 0 &&
+    Array.isArray(frame.messageIds) &&
+    frame.messageIds.every((id) => typeof id === 'string')
+  );
 }
 
 /**

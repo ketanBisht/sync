@@ -145,6 +145,44 @@ export const CREATE_SYNC_QUEUE_INDEXES = [
 
 // ---------------------------------------------------------------------------
 
+export const CREATE_RELAY_QUEUE_TABLE = `
+  CREATE TABLE IF NOT EXISTS relay_queue (
+    message_id    TEXT PRIMARY KEY,
+    incident_id   TEXT,
+    sender_id     TEXT NOT NULL,
+    recipient_id  TEXT,
+    payload       TEXT NOT NULL,
+    priority      TEXT NOT NULL DEFAULT 'normal',
+    created_at    TEXT NOT NULL,
+    expires_at    TEXT NOT NULL,
+    hop_count     INTEGER NOT NULL DEFAULT 0,
+    max_hops      INTEGER NOT NULL DEFAULT 10,
+    received_from TEXT NOT NULL,
+    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  );
+` as const;
+
+export const CREATE_RELAY_QUEUE_INDEXES = [
+  `CREATE INDEX IF NOT EXISTS idx_relay_priority ON relay_queue (priority, created_at ASC);`,
+  `CREATE INDEX IF NOT EXISTS idx_relay_expires  ON relay_queue (expires_at);`,
+] as const;
+
+export const CREATE_RELAY_PEER_STATE_TABLE = `
+  CREATE TABLE IF NOT EXISTS relay_peer_state (
+    message_id   TEXT NOT NULL,
+    peer_node_id TEXT NOT NULL,
+    relayed_at   TEXT NOT NULL,
+    PRIMARY KEY (message_id, peer_node_id),
+    FOREIGN KEY (message_id) REFERENCES relay_queue (message_id) ON DELETE CASCADE
+  );
+` as const;
+
+export const CREATE_RELAY_PEER_STATE_INDEXES = [
+  `CREATE INDEX IF NOT EXISTS idx_relay_peer ON relay_peer_state (peer_node_id);`,
+] as const;
+
+// ---------------------------------------------------------------------------
+
 /** All DDL statements in initialization order */
 export const ALL_SCHEMA_STATEMENTS: readonly string[] = [
   CREATE_DEVICES_TABLE,
@@ -159,5 +197,9 @@ export const ALL_SCHEMA_STATEMENTS: readonly string[] = [
   ...CREATE_MESSAGE_RECEIPTS_INDEXES,
   CREATE_SYNC_QUEUE_TABLE,
   ...CREATE_SYNC_QUEUE_INDEXES,
+  CREATE_RELAY_QUEUE_TABLE,
+  ...CREATE_RELAY_QUEUE_INDEXES,
+  CREATE_RELAY_PEER_STATE_TABLE,
+  ...CREATE_RELAY_PEER_STATE_INDEXES,
 ];
 

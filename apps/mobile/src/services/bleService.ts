@@ -6,7 +6,17 @@ import {
   MessagePriority,
   DEFAULT_TTL_SECONDS,
   MAX_HOP_COUNT,
+  AUTO_CONNECT_COOLDOWN_MS,
   Device,
+  createSummaryVectorFrame,
+  isSummaryVectorFrame,
+  isValidChunkFrame,
+  shouldAcceptForRelay,
+  prepareForRelay,
+  relayItemToMessage,
+  defaultForwardingPolicy,
+  type BleSummaryVectorFrame,
+  type RelayQueueItem,
 } from '@sync/shared';
 import {
   SyncBle,
@@ -19,6 +29,7 @@ import {
 import { createFrames, MessageReassembler, BleChunkFrame } from './bleFramer';
 import { messageRepository } from '../db/repositories/messageRepository';
 import { deviceRepository } from '../db/repositories/deviceRepository';
+import { relayRepository } from '../db/repositories/relayRepository';
 
 export type {
   BleDiscoveredDevice,
@@ -45,11 +56,14 @@ export interface BleServiceDiagnostics {
   duplicatesRejectedCount: number;
   failedCount: number;
   ackReceivedCount: number;
+  relayedCount: number;
+  relayQueueCount: number;
   logs: BleLogEvent[];
 }
 
 export interface PeerConnectionInfo {
   address: string;
+  nodeId?: string;
   role: 'client' | 'server';
   mtu: number;
   connectedAt: number;
@@ -65,6 +79,9 @@ export class BleService {
 
   private discoveredDevices = new Map<string, BleDiscoveredDevice>();
   private connectedPeers = new Map<string, PeerConnectionInfo>();
+  private autoConnectEnabled = true;
+  private lastAutoConnectAttempt = new Map<string, number>();
+  private summarySyncInFlight = new Set<string>();
 
   private reassembler = new MessageReassembler(30000);
 
@@ -85,6 +102,8 @@ export class BleService {
     duplicatesRejectedCount: 0,
     failedCount: 0,
     ackReceivedCount: 0,
+    relayedCount: 0,
+    relayQueueCount: 0,
     logs: [],
   };
 
@@ -96,6 +115,7 @@ export class BleService {
 
     try {
       this.localDevice = await deviceRepository.getOrCreateLocalDevice();
+      this.diagnostics.relayQueueCount = await relayRepository.getQueueCount();
       this.bluetoothEnabled = SyncBle.isBluetoothEnabled();
       this.permissions = SyncBle.getPermissionsStatus();
       this.setupEventListeners();
@@ -115,23 +135,39 @@ export class BleService {
 
     BleEvents.addDeviceDiscoveredListener((device) => {
       this.discoveredDevices.set(device.address, device);
+      this.maybeAutoConnect(device);
       this.notifyListeners();
     });
 
     BleEvents.addConnectionStateListener((event: BleConnectionEvent) => {
       if (event.state === 'connected') {
+        const discovered = this.discoveredDevices.get(event.address);
         this.connectedPeers.set(event.address, {
           address: event.address,
+          nodeId: discovered?.deviceId,
           role: event.role,
           mtu: SyncBle.getNegotiatedMtu(event.address),
           connectedAt: Date.now(),
         });
         this.addLog('info', `Peer ${event.address} connected as ${event.role}`);
+        if (event.role === 'server') {
+          setTimeout(() => {
+            void this.sendSummaryVector(event.address);
+          }, 800);
+        }
       } else if (event.state === 'disconnected') {
         this.connectedPeers.delete(event.address);
         this.addLog('info', `Peer ${event.address} disconnected (${event.role})`);
       }
       this.notifyListeners();
+    });
+
+    BleEvents.addServicesDiscoveredListener((event) => {
+      if (event.success) {
+        setTimeout(() => {
+          void this.sendSummaryVector(event.address);
+        }, 300);
+      }
     });
 
     BleEvents.addMtuListener((event) => {
@@ -165,15 +201,27 @@ export class BleService {
   }
 
   private handleIncomingChunk(senderAddress: string, chunkJson: string, role: 'client' | 'server'): void {
-    let frame: BleChunkFrame;
+    let parsedRaw: unknown;
     try {
-      frame = JSON.parse(chunkJson);
+      parsedRaw = JSON.parse(chunkJson);
     } catch {
       this.diagnostics.failedCount++;
       this.addLog('warn', `Received non-JSON chunk from ${senderAddress}`);
       return;
     }
 
+    if (isSummaryVectorFrame(parsedRaw)) {
+      void this.handleSummaryVector(senderAddress, parsedRaw);
+      return;
+    }
+
+    if (!isValidChunkFrame(parsedRaw)) {
+      this.diagnostics.failedCount++;
+      this.addLog('warn', `Received invalid BLE frame from ${senderAddress}`);
+      return;
+    }
+
+    const frame: BleChunkFrame = parsedRaw;
     const result = this.reassembler.addChunk(frame);
     if (result.error) {
       this.diagnostics.failedCount++;
@@ -182,7 +230,16 @@ export class BleService {
     }
 
     if (result.isComplete && result.fullPayload) {
-      this.processCompleteIncomingMessage(senderAddress, result.fullPayload, role);
+      try {
+        const reassembledObj = JSON.parse(result.fullPayload);
+        if (isSummaryVectorFrame(reassembledObj)) {
+          void this.handleSummaryVector(senderAddress, reassembledObj);
+          return;
+        }
+      } catch {
+        // Fall through to normal message error handling
+      }
+      void this.processCompleteIncomingMessage(senderAddress, result.fullPayload, role);
     }
   }
 
@@ -205,6 +262,8 @@ export class BleService {
     }
 
     const localId = this.localDevice?.deviceId || generateUuid();
+    const peerInfo = this.connectedPeers.get(senderAddress);
+    const peerNodeId = peerInfo?.nodeId || senderAddress;
     const saveResult = await messageRepository.saveIncomingMessage(parsed, localId, senderAddress);
 
     if (saveResult.isDuplicate) {
@@ -237,6 +296,25 @@ export class BleService {
     // Send ACK back to sender
     if (saveResult.receipt) {
       await this.sendAck(senderAddress, saveResult.receipt, role);
+    }
+
+    // Phase 1: Enqueue for multi-hop relay if eligible and forward to other connected peers
+    const validated = MessageSchema.safeParse(parsed);
+    if (validated.success) {
+      const knownRelayIds = new Set(
+        (await relayRepository.getAllActive()).map((i) => i.messageId)
+      );
+      const relayCheck = shouldAcceptForRelay(validated.data, localId, knownRelayIds);
+      if (relayCheck.accept) {
+        const relayItem = prepareForRelay(validated.data, peerNodeId, true);
+        await relayRepository.enqueue(relayItem);
+        this.diagnostics.relayQueueCount = await relayRepository.getQueueCount();
+        this.addLog(
+          'info',
+          `Queued message ${relayItem.messageId.substring(0, 8)}... for relay (hop ${relayItem.hopCount}/${relayItem.maxHops})`
+        );
+        void this.forwardRelayItemToConnectedPeers(relayItem, senderAddress);
+      }
     }
 
     this.notifyListeners();
@@ -337,6 +415,13 @@ export class BleService {
     // 2. Persist locally in SQLite before network dispatch
     await messageRepository.saveOutgoingMessage(message);
 
+    // Also store broadcast messages in relay queue so future peers can sync via summary vector
+    if (message.recipientId === null) {
+      const relayItem = prepareForRelay(message, this.localDevice.deviceId, false);
+      await relayRepository.enqueue(relayItem);
+      this.diagnostics.relayQueueCount = await relayRepository.getQueueCount();
+    }
+
     // 3. Compute chunk frame size based on MTU
     const mtu = peerInfo.mtu || 23;
     // MTU - 5 bytes GATT overhead - ~80 bytes framing header overhead
@@ -369,6 +454,10 @@ export class BleService {
     }
 
     this.diagnostics.sentCount++;
+    if (message.recipientId === null) {
+      const targetNodeId = peerInfo.nodeId || recipientAddress;
+      await relayRepository.markRelayedToPeer(messageId, targetNodeId);
+    }
     this.addLog('info', `All ${frames.length} chunks transferred. Awaiting persistence ACK...`);
     this.notifyListeners();
 
@@ -572,13 +661,160 @@ export class BleService {
       bluetoothEnabled: this.bluetoothEnabled,
       isAdvertising: this.isAdvertising,
       isScanning: this.isScanning,
+      autoConnectEnabled: this.autoConnectEnabled,
       permissions: this.permissions,
       hasRequiredPermissions: this.hasRequiredPermissions(),
       lastError: this.lastError,
       localDevice: this.localDevice,
       connectedPeerCount: this.connectedPeers.size,
       discoveredCount: this.discoveredDevices.size,
+      relayQueueCount: this.diagnostics.relayQueueCount,
     };
+  }
+
+  public setAutoConnectEnabled(enabled: boolean): void {
+    this.autoConnectEnabled = enabled;
+    this.addLog('info', `Auto-connect ${enabled ? 'enabled' : 'disabled'}`);
+    this.notifyListeners();
+  }
+
+  private maybeAutoConnect(device: BleDiscoveredDevice): void {
+    if (!this.autoConnectEnabled || !this.isScanning) return;
+    if (this.connectedPeers.has(device.address)) return;
+
+    const now = Date.now();
+    const lastAttempt = this.lastAutoConnectAttempt.get(device.address) ?? 0;
+    if (now - lastAttempt < AUTO_CONNECT_COOLDOWN_MS) return;
+
+    this.lastAutoConnectAttempt.set(device.address, now);
+    this.addLog('info', `Auto-connecting to discovered peer ${device.address}...`);
+    this.connect(device.address);
+  }
+
+  private async sendSummaryVector(peerAddress: string): Promise<void> {
+    if (!this.localDevice) return;
+    const peerInfo = this.connectedPeers.get(peerAddress);
+    if (!peerInfo) return;
+
+    try {
+      const knownIds = await relayRepository.getKnownMessageIds();
+      const svFrame = createSummaryVectorFrame(this.localDevice.deviceId, knownIds);
+      const svJson = JSON.stringify(svFrame);
+      const mtu = peerInfo.mtu || 23;
+      const maxSinglePayload = Math.max(40, mtu - 10);
+
+      if (svJson.length <= maxSinglePayload) {
+        if (peerInfo.role === 'server') {
+          SyncBle.sendChunkNotification(peerAddress, svJson);
+        } else {
+          await SyncBle.writeChunk(peerAddress, svJson);
+        }
+      } else {
+        const chunkSize = Math.max(40, Math.min(380, mtu - 85));
+        const frames = createFrames(svJson, `sv-${generateUuid()}`, chunkSize);
+        for (let i = 0; i < frames.length; i++) {
+          const frameJson = JSON.stringify(frames[i]);
+          if (peerInfo.role === 'server') {
+            SyncBle.sendChunkNotification(peerAddress, frameJson);
+            if (i < frames.length - 1) await new Promise((r) => setTimeout(r, 35));
+          } else {
+            await SyncBle.writeChunk(peerAddress, frameJson);
+          }
+        }
+      }
+      this.addLog('info', `Sent summary vector (${knownIds.length} IDs) to ${peerAddress}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.addLog('warn', `Failed to send summary vector to ${peerAddress}: ${msg}`);
+    }
+  }
+
+  private async handleSummaryVector(
+    senderAddress: string,
+    sv: BleSummaryVectorFrame
+  ): Promise<void> {
+    if (!this.localDevice) return;
+    const peerInfo = this.connectedPeers.get(senderAddress);
+    if (peerInfo) {
+      peerInfo.nodeId = sv.senderNodeId;
+    }
+
+    if (this.summarySyncInFlight.has(senderAddress)) return;
+    this.summarySyncInFlight.add(senderAddress);
+
+    try {
+      const queue = await relayRepository.getAllActive();
+      const toForward = defaultForwardingPolicy.selectMessagesToForward(
+        { nodeId: sv.senderNodeId, knownMessageIds: new Set(sv.messageIds) },
+        { localNodeId: this.localDevice.deviceId, queue }
+      );
+
+      this.addLog(
+        'info',
+        `Summary vector from ${senderAddress} (${sv.messageIds.length} IDs): forwarding ${toForward.length} missing messages`
+      );
+
+      for (const item of toForward) {
+        const ok = await this.transmitRelayItem(senderAddress, item);
+        if (ok) {
+          await relayRepository.markRelayedToPeer(item.messageId, sv.senderNodeId);
+          this.diagnostics.relayedCount++;
+        }
+      }
+      this.diagnostics.relayQueueCount = await relayRepository.getQueueCount();
+      this.notifyListeners();
+    } finally {
+      this.summarySyncInFlight.delete(senderAddress);
+    }
+  }
+
+  private async forwardRelayItemToConnectedPeers(
+    item: RelayQueueItem,
+    excludeAddress: string
+  ): Promise<void> {
+    for (const [address, peer] of this.connectedPeers.entries()) {
+      if (address === excludeAddress) continue;
+      const peerNodeId = peer.nodeId || address;
+      if (item.receivedFrom === peerNodeId || item.senderId === peerNodeId) continue;
+      if (item.relayedToPeers.includes(peerNodeId)) continue;
+
+      const ok = await this.transmitRelayItem(address, item);
+      if (ok) {
+        await relayRepository.markRelayedToPeer(item.messageId, peerNodeId);
+        this.diagnostics.relayedCount++;
+      }
+    }
+    this.notifyListeners();
+  }
+
+  private async transmitRelayItem(peerAddress: string, item: RelayQueueItem): Promise<boolean> {
+    const peerInfo = this.connectedPeers.get(peerAddress);
+    if (!peerInfo) return false;
+
+    const msg = relayItemToMessage(item);
+    const mtu = peerInfo.mtu || 23;
+    const chunkSize = Math.max(40, Math.min(380, mtu - 85));
+    const frames = createFrames(JSON.stringify(msg), msg.messageId, chunkSize);
+
+    for (let i = 0; i < frames.length; i++) {
+      const frameJson = JSON.stringify(frames[i]);
+      let ok = false;
+      if (peerInfo.role === 'server') {
+        ok = SyncBle.sendChunkNotification(peerAddress, frameJson);
+        if (ok && i < frames.length - 1) {
+          await new Promise((r) => setTimeout(r, 35));
+        }
+      } else {
+        ok = await SyncBle.writeChunk(peerAddress, frameJson);
+      }
+      if (!ok) {
+        this.addLog('warn', `Relay write failed at chunk ${i + 1}/${frames.length} to ${peerAddress}`);
+        return false;
+      }
+    }
+
+    this.addLog('info', `Relayed ${item.messageId.substring(0, 8)}... (hop ${item.hopCount}) to ${peerAddress}`);
+    return true;
   }
 
   public clearLogs(): void {

@@ -74,3 +74,17 @@ export const SYNC_MANUFACTURER_ID = 0x5359; // ASCII "SY"
 /** Protocol version — increment on breaking protocol changes */
 export const PROTOCOL_VERSION = 1;
 
+/** Default maximum number of messages held in the local relay queue */
+export const DEFAULT_RELAY_QUEUE_CAP = 200;
+
+/** Cooldown between automatic BLE connection attempts to the same peer (ms) */
+export const AUTO_CONNECT_COOLDOWN_MS = 15_000;
+
+/** Numeric priority weights used for ordering and eviction (higher = more important) */
+export const PRIORITY_WEIGHTS: Record<string, number> = {
+  low: 1,
+  normal: 2,
+  high: 3,
+  critical: 4,
+} as const;
+

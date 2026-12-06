@@ -27,10 +27,14 @@ import {
   CREATE_RELAY_QUEUE_INDEXES,
   CREATE_RELAY_PEER_STATE_TABLE,
   CREATE_RELAY_PEER_STATE_INDEXES,
+  CREATE_HELP_REQUESTS_TABLE,
+  CREATE_HELP_REQUESTS_INDEXES,
+  CREATE_RESOURCES_TABLE,
+  CREATE_RESOURCES_INDEXES,
 } from './schema';
 
 const DATABASE_NAME = 'sync.db';
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -52,6 +56,16 @@ export const MIGRATIONS: readonly DatabaseMigration[] = [
       ...CREATE_RELAY_QUEUE_INDEXES,
       CREATE_RELAY_PEER_STATE_TABLE,
       ...CREATE_RELAY_PEER_STATE_INDEXES,
+    ],
+  },
+  {
+    version: 3,
+    statements: [
+      `ALTER TABLE incidents ADD COLUMN updated_by TEXT;`,
+      CREATE_HELP_REQUESTS_TABLE,
+      ...CREATE_HELP_REQUESTS_INDEXES,
+      CREATE_RESOURCES_TABLE,
+      ...CREATE_RESOURCES_INDEXES,
     ],
   },
 ];

@@ -18,6 +18,9 @@ import {
   type BleDiscoveredDevice,
   type PeerConnectionInfo,
 } from '@/services/bleService';
+import { incidentRepository } from '@/db/repositories/incidentRepository';
+import { acquireGpsLocation } from '@/services/locationService';
+import type { Incident } from '@sync/shared';
 
 export default function DiscoveryScreen() {
   const scheme = useColorScheme();
@@ -93,13 +96,11 @@ export default function DiscoveryScreen() {
 
   // --- Quick SOS handler ---
   const handleQuickSOS = () => {
-    if (peers.length === 0) {
-      Alert.alert('No Peers Connected', 'Connect to at least one SYNC device before sending SOS.');
-      return;
-    }
     Alert.alert(
       '🆘 SEND EMERGENCY SOS?',
-      `This will broadcast an SOS signal to ${peers.length} connected peer${peers.length !== 1 ? 's' : ''}. Only use in a real emergency.`,
+      peers.length > 0
+        ? `This will create a Critical SOS Incident and broadcast to ${peers.length} connected peer${peers.length !== 1 ? 's' : ''} (plus relay).`
+        : 'No peers connected right now. SOS Incident will be saved & queued for automatic relay when a peer connects.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -112,31 +113,47 @@ export default function DiscoveryScreen() {
   };
 
   const sendSOS = async () => {
+    const localDevice = bleService.getLocalDevice();
+    if (!localDevice) return;
     setSosSending(true);
-    let sent = 0;
-    let failed = 0;
-    for (const peer of peers) {
-      try {
-        const result = await bleService.sendMessage(
-          peer.address,
-          {
-            type: 'SOS',
-            description: `🆘 EMERGENCY SOS from ${status.localDevice?.deviceName || 'Unknown Node'}. Immediate assistance required.`,
-            severity: 'critical',
-          },
-          'critical'
-        );
-        if (result.success) sent++;
-        else failed++;
-      } catch {
-        failed++;
-      }
+    try {
+      const gps = await acquireGpsLocation();
+      const now = new Date().toISOString();
+      const incidentId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+              const r = (Math.random() * 16) | 0;
+              return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+            });
+
+      const incident: Incident = {
+        incidentId,
+        category: 'medical',
+        severity: 'critical',
+        description: `🆘 EMERGENCY SOS from ${localDevice.deviceName}. Immediate assistance required.`,
+        latitude: gps?.latitude,
+        longitude: gps?.longitude,
+        createdAt: now,
+        updatedAt: now,
+        status: 'reported',
+        reporterId: localDevice.deviceId,
+        updatedBy: localDevice.deviceId,
+      };
+
+      await incidentRepository.upsertIncidentLww(incident);
+      const res = await bleService.broadcastSyncPayload(
+        { type: 'INCIDENT_UPSERT', incident },
+        'critical',
+        incident.incidentId
+      );
+      Alert.alert(
+        'SOS Incident Created',
+        `Queued for mesh relay. Sent immediately to ${res.sentTo} peer${res.sentTo !== 1 ? 's' : ''}.`
+      );
+    } finally {
+      setSosSending(false);
     }
-    setSosSending(false);
-    Alert.alert(
-      'SOS Dispatched',
-      `Sent to ${sent} peer${sent !== 1 ? 's' : ''}${failed > 0 ? `, ${failed} failed` : ''}.`
-    );
   };
 
   return (

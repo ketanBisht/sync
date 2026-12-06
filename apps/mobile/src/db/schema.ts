@@ -41,8 +41,9 @@ export const CREATE_INCIDENTS_TABLE = `
     longitude    REAL,
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL,
-    status       TEXT NOT NULL DEFAULT 'active',
+    status       TEXT NOT NULL DEFAULT 'reported',
     reporter_id  TEXT NOT NULL,
+    updated_by   TEXT,
     FOREIGN KEY (reporter_id) REFERENCES devices (device_id) ON DELETE RESTRICT
   );
 ` as const;
@@ -181,6 +182,43 @@ export const CREATE_RELAY_PEER_STATE_INDEXES = [
   `CREATE INDEX IF NOT EXISTS idx_relay_peer ON relay_peer_state (peer_node_id);`,
 ] as const;
 
+export const CREATE_HELP_REQUESTS_TABLE = `
+  CREATE TABLE IF NOT EXISTS help_requests (
+    help_request_id TEXT PRIMARY KEY,
+    incident_id     TEXT NOT NULL,
+    requester_id    TEXT NOT NULL,
+    help_type       TEXT NOT NULL,
+    urgency         TEXT NOT NULL,
+    description     TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'open',
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    FOREIGN KEY (incident_id) REFERENCES incidents (incident_id) ON DELETE CASCADE
+  );
+` as const;
+
+export const CREATE_HELP_REQUESTS_INDEXES = [
+  `CREATE INDEX IF NOT EXISTS idx_help_requests_incident ON help_requests (incident_id, created_at DESC);`,
+] as const;
+
+export const CREATE_RESOURCES_TABLE = `
+  CREATE TABLE IF NOT EXISTS resources (
+    resource_id   TEXT PRIMARY KEY,
+    provider_id   TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    quantity      INTEGER NOT NULL,
+    location      TEXT NOT NULL,
+    available     INTEGER NOT NULL DEFAULT 1,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+  );
+` as const;
+
+export const CREATE_RESOURCES_INDEXES = [
+  `CREATE INDEX IF NOT EXISTS idx_resources_kind ON resources (kind, updated_at DESC);`,
+] as const;
+
 // ---------------------------------------------------------------------------
 
 /** All DDL statements in initialization order */
@@ -201,5 +239,9 @@ export const ALL_SCHEMA_STATEMENTS: readonly string[] = [
   ...CREATE_RELAY_QUEUE_INDEXES,
   CREATE_RELAY_PEER_STATE_TABLE,
   ...CREATE_RELAY_PEER_STATE_INDEXES,
+  CREATE_HELP_REQUESTS_TABLE,
+  ...CREATE_HELP_REQUESTS_INDEXES,
+  CREATE_RESOURCES_TABLE,
+  ...CREATE_RESOURCES_INDEXES,
 ];
 

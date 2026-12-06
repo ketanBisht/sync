@@ -10,3 +10,5 @@ export { ALL_SCHEMA_STATEMENTS } from './schema';
 export { deviceRepository, DeviceRepository } from './repositories/deviceRepository';
 export { messageRepository, MessageRepository, type SaveIncomingResult } from './repositories/messageRepository';
 export { relayRepository, RelayRepository } from './repositories/relayRepository';
+export { incidentRepository, IncidentRepository, type IncidentFilters } from './repositories/incidentRepository';
+export { resourceRepository, ResourceRepository } from './repositories/resourceRepository';

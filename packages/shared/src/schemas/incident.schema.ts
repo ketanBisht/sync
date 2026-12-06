@@ -14,7 +14,15 @@ export const IncidentCategorySchema = z.enum([
 
 export const IncidentSeveritySchema = z.enum(['low', 'medium', 'high', 'critical']);
 
-export const IncidentStatusSchema = z.enum(['active', 'resolved', 'cancelled', 'stale']);
+export const IncidentStatusSchema = z.enum([
+  'reported',
+  'acknowledged',
+  'responding',
+  'resolved',
+  'active',
+  'cancelled',
+  'stale',
+]);
 
 export const IncidentSchema = z.object({
   incidentId: z.string().uuid({ message: 'incidentId must be a valid UUID' }),
@@ -45,6 +53,8 @@ export const IncidentSchema = z.object({
   status: IncidentStatusSchema,
 
   reporterId: z.string().uuid({ message: 'reporterId must be a valid UUID' }),
+
+  updatedBy: z.string().uuid().optional(),
 }) satisfies z.ZodType<Incident>;
 
 export type IncidentInput = z.infer<typeof IncidentSchema>;

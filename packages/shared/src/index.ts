@@ -49,6 +49,31 @@ export {
   type MessageReceiptInput,
 } from './schemas/event-receipt.schema';
 
+export {
+  HelpRequestSchema,
+  HelpRequestStatusSchema,
+  type HelpRequest,
+  type HelpRequestStatus,
+  type HelpRequestInput,
+} from './schemas/help-request.schema';
+
+export {
+  ResourceSchema,
+  ResourceKindSchema,
+  type Resource,
+  type ResourceKind,
+  type ResourceInput,
+} from './schemas/resource.schema';
+
+export {
+  IncidentUpsertPayloadSchema,
+  IncidentStatusUpdatePayloadSchema,
+  HelpRequestUpsertPayloadSchema,
+  ResourceUpsertPayloadSchema,
+  SyncPayloadSchema,
+  type SyncPayload,
+} from './schemas/sync-payload.schema';
+
 // --- Constants ---
 export {
   MAX_HOP_COUNT,
@@ -73,6 +98,13 @@ export {
   type BleChunkFrame,
   type BleSummaryVectorFrame,
 } from './utils/bleFramer';
+
+export {
+  INCIDENT_LIFECYCLE_STATUSES,
+  compareLww,
+  resolveIncidentLww,
+  applyIncidentStatusUpdateLww,
+} from './utils/conflictResolution';
 
 // --- Relay Engine ---
 export type {

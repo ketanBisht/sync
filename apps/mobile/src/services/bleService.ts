@@ -15,6 +15,8 @@ import {
   prepareForRelay,
   relayItemToMessage,
   defaultForwardingPolicy,
+  SyncPayloadSchema,
+  type SyncPayload,
   type BleSummaryVectorFrame,
   type RelayQueueItem,
 } from '@sync/shared';
@@ -30,6 +32,8 @@ import { createFrames, MessageReassembler, BleChunkFrame } from './bleFramer';
 import { messageRepository } from '../db/repositories/messageRepository';
 import { deviceRepository } from '../db/repositories/deviceRepository';
 import { relayRepository } from '../db/repositories/relayRepository';
+import { incidentRepository } from '../db/repositories/incidentRepository';
+import { resourceRepository } from '../db/repositories/resourceRepository';
 
 export type {
   BleDiscoveredDevice,
@@ -301,6 +305,8 @@ export class BleService {
     // Phase 1: Enqueue for multi-hop relay if eligible and forward to other connected peers
     const validated = MessageSchema.safeParse(parsed);
     if (validated.success) {
+      await this.applyTypedPayload(validated.data.payload);
+
       const knownRelayIds = new Set(
         (await relayRepository.getAllActive()).map((i) => i.messageId)
       );
@@ -619,6 +625,94 @@ export class BleService {
     await deviceRepository.updateDeviceName(this.localDevice.deviceId, newName);
     this.addLog('info', `Callsign updated to: ${newName}`);
     this.notifyListeners();
+  }
+
+  /**
+   * Broadcasts a typed SyncPayload (Incident, Status Update, HelpRequest, Resource)
+   * across all currently connected peers and queues it in the relay store for
+   * future peers via summary-vector exchange.
+   */
+  public async broadcastSyncPayload(
+    payload: SyncPayload,
+    priority: MessagePriority = 'high',
+    incidentId: string | null = null
+  ): Promise<{ messageId: string; sentTo: number; failed: number }> {
+    if (!this.localDevice) {
+      throw new Error('Local device identity not ready');
+    }
+
+    const messageId = generateUuid();
+    const now = new Date();
+    const ttlSeconds = DEFAULT_TTL_SECONDS[priority] || 24 * 3600;
+    const expiresAt = new Date(now.getTime() + ttlSeconds * 1000).toISOString();
+
+    const message: Message = {
+      messageId,
+      incidentId,
+      senderId: this.localDevice.deviceId,
+      recipientId: null,
+      payload: JSON.stringify(payload),
+      priority,
+      createdAt: now.toISOString(),
+      expiresAt,
+      hopCount: 0,
+      maxHops: MAX_HOP_COUNT,
+      messageStatus: 'pending',
+    };
+
+    await messageRepository.saveOutgoingMessage(message);
+    const relayItem = prepareForRelay(message, this.localDevice.deviceId, false);
+    await relayRepository.enqueue(relayItem);
+    this.diagnostics.relayQueueCount = await relayRepository.getQueueCount();
+
+    let sentTo = 0;
+    let failed = 0;
+    for (const [address, peer] of this.connectedPeers.entries()) {
+      const ok = await this.transmitRelayItem(address, relayItem);
+      if (ok) {
+        sentTo++;
+        this.diagnostics.sentCount++;
+        const peerNodeId = peer.nodeId || address;
+        await relayRepository.markRelayedToPeer(messageId, peerNodeId);
+      } else {
+        failed++;
+        this.diagnostics.failedCount++;
+      }
+    }
+
+    await messageRepository.updateMessageStatus(messageId, sentTo > 0 ? 'sent' : 'pending');
+    this.notifyListeners();
+    return { messageId, sentTo, failed };
+  }
+
+  private async applyTypedPayload(payloadJson: string): Promise<void> {
+    try {
+      const raw = JSON.parse(payloadJson);
+      const parsed = SyncPayloadSchema.safeParse(raw);
+      if (!parsed.success) return;
+
+      const data = parsed.data;
+      if (data.type === 'INCIDENT_UPSERT') {
+        await incidentRepository.upsertIncidentLww(data.incident);
+        this.addLog('info', `Applied incident ${data.incident.incidentId.substring(0, 8)}... (${data.incident.status})`);
+      } else if (data.type === 'INCIDENT_STATUS_UPDATE') {
+        await incidentRepository.applyStatusUpdateLww(
+          data.incidentId,
+          data.status,
+          data.updatedAt,
+          data.updatedBy
+        );
+        this.addLog('info', `Applied status update -> ${data.status} for ${data.incidentId.substring(0, 8)}...`);
+      } else if (data.type === 'HELP_REQUEST_UPSERT') {
+        await incidentRepository.upsertHelpRequest(data.helpRequest);
+        this.addLog('info', `Applied help request for incident ${data.helpRequest.incidentId.substring(0, 8)}...`);
+      } else if (data.type === 'RESOURCE_UPSERT') {
+        await resourceRepository.upsertResource(data.resource);
+        this.addLog('info', `Applied resource ${data.resource.resourceType} (${data.resource.kind})`);
+      }
+    } catch {
+      // Non-typed legacy payload; ignore
+    }
   }
 
   public connect(address: string): boolean {

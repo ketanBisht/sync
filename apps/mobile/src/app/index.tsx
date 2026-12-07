@@ -156,6 +156,9 @@ export default function HomeScreen() {
             accessibilityLabel="View alerts"
             style={[styles.iconCircle, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Ionicons name="notifications-outline" size={22} color={theme.text} />
+            {items.length > 0 ? (
+              <View style={[styles.alertDot, { backgroundColor: theme.danger }]} />
+            ) : null}
           </TouchableOpacity>
           <TouchableOpacity
             onPress={handleOpenCallsign}
@@ -363,11 +366,19 @@ export default function HomeScreen() {
             onAction={() => void refresh()}
           />
         ) : recentIncidents.length === 0 ? (
-          <EmptyState
-            icon="checkmark-circle-outline"
-            title="All clear"
-            description="Any emergency alerts shared nearby will show up here."
-          />
+          <Card>
+            <View style={styles.allClearRow}>
+              <View style={[styles.allClearIcon, { backgroundColor: theme.successBg }]}>
+                <Ionicons name="checkmark-circle" size={20} color={theme.success} />
+              </View>
+              <View style={styles.flex1}>
+                <Text style={[Typography.bodyBold, { color: theme.text }]}>All clear</Text>
+                <Text style={[Typography.caption, { color: theme.mutedText }]}>
+                  No active alerts reported nearby
+                </Text>
+              </View>
+            </View>
+          </Card>
         ) : (
           <View style={styles.listGap}>
             {recentIncidents.map((entry) => (
@@ -462,6 +473,26 @@ const styles = StyleSheet.create({
     height: 48,
     borderRadius: Radius.full,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertDot: {
+    position: 'absolute',
+    top: 11,
+    right: 12,
+    width: 8,
+    height: 8,
+    borderRadius: Radius.full,
+  },
+  allClearRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  allClearIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },

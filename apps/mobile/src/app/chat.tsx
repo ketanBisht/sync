@@ -115,6 +115,7 @@ export default function ChatScreen() {
                 <View
                   style={[
                     styles.bubble,
+                    msg.isMine ? styles.bubbleMine : styles.bubbleTheirs,
                     {
                       backgroundColor: msg.isMine ? theme.heroSurface : theme.surface,
                       borderColor: msg.isMine ? theme.heroSurface : theme.border,
@@ -128,10 +129,26 @@ export default function ChatScreen() {
                     {msg.text}
                   </Text>
                 </View>
-                <Text style={[Typography.caption, { color: theme.mutedText }]}>
-                  {formatRelativeTime(msg.createdAt)}
-                  {msg.isMine ? ` · ${msg.deliveryLabel}` : ''}
-                </Text>
+                <View style={styles.metaRow}>
+                  <Text style={[Typography.caption, { color: theme.mutedText }]}>
+                    {formatRelativeTime(msg.createdAt)}
+                  </Text>
+                  {msg.isMine ? (
+                    <Ionicons
+                      name={
+                        msg.deliveryLabel === 'Delivered'
+                          ? 'checkmark-done'
+                          : msg.deliveryLabel === 'Sent'
+                          ? 'checkmark'
+                          : 'time-outline'
+                      }
+                      size={14}
+                      color={
+                        msg.deliveryLabel === 'Delivered' ? theme.success : theme.mutedText
+                      }
+                    />
+                  ) : null}
+                </View>
               </View>
             ))
           )}
@@ -208,6 +225,17 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.md,
     borderRadius: Radius.lg,
     borderWidth: 1,
+  },
+  bubbleMine: {
+    borderBottomRightRadius: Spacing.xs,
+  },
+  bubbleTheirs: {
+    borderBottomLeftRadius: Spacing.xs,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
   },
   composer: {
     flexDirection: 'row',

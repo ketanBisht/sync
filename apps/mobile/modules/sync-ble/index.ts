@@ -84,6 +84,8 @@ export interface SyncBleNativeModule {
   getNegotiatedMtu(deviceAddress: string): number;
   startForegroundService(): boolean;
   stopForegroundService(): void;
+  playSosSiren(): boolean;
+  stopSosSiren(): void;
 }
 
 export type SyncBleEventsMap = {
@@ -149,6 +151,10 @@ class FallbackSyncBleModule implements SyncBleNativeModule {
     return false;
   }
   stopForegroundService(): void {}
+  playSosSiren(): boolean {
+    return false;
+  }
+  stopSosSiren(): void {}
 }
 
 export const SyncBle: SyncBleNativeModule = NativeSyncBle ?? new FallbackSyncBleModule();

@@ -1,4 +1,4 @@
-import { AppState, PermissionsAndroid, Platform } from 'react-native';
+import { AppState, PermissionsAndroid, Platform, Vibration } from 'react-native';
 import {
   Message,
   MessageReceipt,
@@ -93,6 +93,8 @@ export class BleService {
   private reconnectAttempts = new Map<string, number>();
   private reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private isFlushingOutbox = false;
+  private sirenActive = false;
+  private sirenTimeout: ReturnType<typeof setTimeout> | null = null;
 
   private reassembler = new MessageReassembler(30000);
 
@@ -804,8 +806,17 @@ export class BleService {
 
       const data = parsed.data;
       if (data.type === 'INCIDENT_UPSERT') {
-        await incidentRepository.upsertIncidentLww(data.incident);
+        const { changed } = await incidentRepository.upsertIncidentLww(data.incident);
         this.addLog('info', `Applied incident ${data.incident.incidentId.substring(0, 8)}... (${data.incident.status})`);
+        if (
+          changed &&
+          data.incident.severity === 'critical' &&
+          data.incident.description.toLowerCase().includes('sos')
+        ) {
+          this.triggerSosSiren();
+        }
+      } else if (data.type === 'SOS') {
+        this.triggerSosSiren();
       } else if (data.type === 'INCIDENT_STATUS_UPDATE') {
         await incidentRepository.applyStatusUpdateLww(
           data.incidentId,
@@ -881,7 +892,36 @@ export class BleService {
       connectedPeerCount: this.connectedPeers.size,
       discoveredCount: this.discoveredDevices.size,
       relayQueueCount: this.diagnostics.relayQueueCount,
+      sirenActive: this.sirenActive,
     };
+  }
+
+  public triggerSosSiren(): void {
+    if (this.sirenTimeout) {
+      clearTimeout(this.sirenTimeout);
+    }
+    this.sirenActive = true;
+    SyncBle.playSosSiren();
+    if (Platform.OS !== 'web') {
+      Vibration.vibrate([0, 400, 200, 400, 200, 400], false);
+    }
+    this.sirenTimeout = setTimeout(() => {
+      this.stopSosSiren();
+    }, 8500);
+    this.notifyListeners();
+  }
+
+  public stopSosSiren(): void {
+    if (this.sirenTimeout) {
+      clearTimeout(this.sirenTimeout);
+      this.sirenTimeout = null;
+    }
+    this.sirenActive = false;
+    SyncBle.stopSosSiren();
+    if (Platform.OS !== 'web') {
+      Vibration.cancel();
+    }
+    this.notifyListeners();
   }
 
   public setAutoConnectEnabled(enabled: boolean): void {

@@ -85,10 +85,10 @@ export function AppButton({
 
 const styles = StyleSheet.create({
   btn: {
-    minHeight: 48,
-    paddingHorizontal: Spacing.lg,
+    minHeight: 50,
+    paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing.md,
-    borderRadius: Radius.md,
+    borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },

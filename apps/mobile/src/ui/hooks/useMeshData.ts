@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Incident } from '@sync/shared';
+import { ChatMessagePayloadSchema, type Incident } from '@sync/shared';
 import { bleService } from '@/services/bleService';
 import { incidentRepository, type IncidentFilters } from '@/db/repositories/incidentRepository';
 import { messageRepository } from '@/db/repositories/messageRepository';
@@ -13,12 +13,23 @@ export interface IncidentWithDelivery {
   hopCount: number;
 }
 
+export interface ChatBubbleItem {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: string;
+  isMine: boolean;
+  deliveryLabel: 'Waiting' | 'Sent' | 'Delivered';
+}
+
 export interface MeshSummary {
   tone: StatusPillTone;
   label: string;
   bluetoothEnabled: boolean;
   hasPermissions: boolean;
   isActive: boolean;
+  sirenActive: boolean;
   nearbyCount: number;
   connectedCount: number;
   callsign: string;
@@ -39,23 +50,20 @@ export function useMeshStatus(): MeshSummary {
   const isActive = status.isAdvertising || status.isScanning;
 
   let tone: StatusPillTone = 'neutral';
-  let label = 'Mesh paused';
+  let label = 'Offline';
 
   if (!status.hasRequiredPermissions) {
     tone = 'warning';
-    label = 'Bluetooth permission needed';
+    label = 'Allow Bluetooth';
   } else if (!status.bluetoothEnabled) {
     tone = 'danger';
     label = 'Bluetooth is off';
   } else if (status.connectedPeerCount > 0) {
     tone = 'success';
-    label = `Mesh active · ${status.connectedPeerCount} connected`;
+    label = `Connected · ${status.connectedPeerCount} nearby`;
   } else if (isActive) {
     tone = 'info';
-    label =
-      nearbyCount > 0
-        ? `Mesh active · ${nearbyCount} nearby`
-        : 'Mesh active · Searching nearby';
+    label = nearbyCount > 0 ? `${nearbyCount} nearby` : 'Looking nearby';
   }
 
   return {
@@ -64,10 +72,63 @@ export function useMeshStatus(): MeshSummary {
     bluetoothEnabled: status.bluetoothEnabled,
     hasPermissions: status.hasRequiredPermissions,
     isActive,
+    sirenActive: status.sirenActive,
     nearbyCount,
     connectedCount: status.connectedPeerCount,
-    callsign: status.localDevice?.deviceName || 'SYNC Unit',
+    callsign: status.localDevice?.deviceName || 'Friend',
   };
+}
+
+export function useChatMessages() {
+  const [messages, setMessages] = useState<ChatBubbleItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    const localId = bleService.getLocalDevice()?.deviceId;
+    const rawList = await messageRepository.getAllMessages(200);
+    const chats: ChatBubbleItem[] = [];
+
+    for (const m of [...rawList].reverse()) {
+      try {
+        const parsed = ChatMessagePayloadSchema.safeParse(JSON.parse(m.payload));
+        if (!parsed.success) continue;
+        const deliveryLabel: ChatBubbleItem['deliveryLabel'] =
+          m.messageStatus === 'delivered'
+            ? 'Delivered'
+            : m.messageStatus === 'sent'
+            ? 'Sent'
+            : 'Waiting';
+        chats.push({
+          id: m.messageId,
+          senderId: m.senderId,
+          senderName: parsed.data.senderName,
+          text: parsed.data.text,
+          createdAt: parsed.data.createdAt,
+          isMine: m.senderId === localId,
+          deliveryLabel,
+        });
+      } catch {
+        // Ignore non-chat payloads
+      }
+    }
+    setMessages(chats);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const run = () => {
+      if (mounted) void load();
+    };
+    run();
+    const unsub = bleService.subscribe(run);
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [load]);
+
+  return { messages, loading, refresh: load };
 }
 
 export function useIncidentsWithDelivery(filters: IncidentFilters = {}) {

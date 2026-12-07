@@ -70,6 +70,7 @@ export {
   IncidentStatusUpdatePayloadSchema,
   HelpRequestUpsertPayloadSchema,
   ResourceUpsertPayloadSchema,
+  ChatMessagePayloadSchema,
   SyncPayloadSchema,
   type SyncPayload,
 } from './schemas/sync-payload.schema';

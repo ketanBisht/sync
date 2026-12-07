@@ -72,8 +72,8 @@ export default function NetworkScreen() {
   return (
     <Screen>
       <ScreenHeader
-        title="Network"
-        subtitle="Nearby responders and message relay"
+        title="Nearby"
+        subtitle="Connect and chat with people around you"
         rightSlot={
           <StatusPill
             label={mesh.label}
@@ -87,12 +87,12 @@ export default function NetworkScreen() {
         <View style={styles.toggleRow}>
           <View style={styles.toggleInfo}>
             <Text style={[Typography.bodyBold, { color: theme.text }]}>
-              Offline mesh radio
+              Offline sharing
             </Text>
             <Text style={[Typography.caption, { color: theme.mutedText }]}>
               {mesh.isActive
-                ? 'Sharing and listening for nearby alerts'
-                : 'Paused to save battery'}
+                ? 'On — finding nearby phones automatically'
+                : 'Off — tap Start to connect nearby'}
             </Text>
           </View>
           <AppButton
@@ -111,11 +111,11 @@ export default function NetworkScreen() {
       <View style={styles.statsRow}>
         <Card style={styles.statCard}>
           <Text style={[Typography.title, { color: theme.warning }]}>{queuedCount}</Text>
-          <Text style={[Typography.caption, { color: theme.mutedText }]}>Queued</Text>
+          <Text style={[Typography.caption, { color: theme.mutedText }]}>Waiting</Text>
         </Card>
         <Card style={styles.statCard}>
           <Text style={[Typography.title, { color: theme.info }]}>{diag.relayedCount}</Text>
-          <Text style={[Typography.caption, { color: theme.mutedText }]}>Relayed</Text>
+          <Text style={[Typography.caption, { color: theme.mutedText }]}>Shared</Text>
         </Card>
         <Card style={styles.statCard}>
           <Text style={[Typography.title, { color: theme.success }]}>

@@ -24,14 +24,14 @@ export default function AppTabs() {
           <TabTrigger name="home" href="/" asChild>
             <TabButton>Home</TabButton>
           </TabTrigger>
-          <TabTrigger name="incidents" href={"/incidents" as any} asChild>
-            <TabButton>Incidents</TabButton>
+          <TabTrigger name="chat" href={"/chat" as any} asChild>
+            <TabButton>Chat</TabButton>
           </TabTrigger>
-          <TabTrigger name="resources" href={"/resources" as any} asChild>
-            <TabButton>Resources</TabButton>
+          <TabTrigger name="incidents" href={"/incidents" as any} asChild>
+            <TabButton>Alerts</TabButton>
           </TabTrigger>
           <TabTrigger name="network" href={"/network" as any} asChild>
-            <TabButton>Network</TabButton>
+            <TabButton>Nearby</TabButton>
           </TabTrigger>
         </CustomTabList>
       </TabList>

@@ -33,11 +33,20 @@ export const EmergencyReportPayloadSchema = z.object({
   severity: z.string().optional(),
 });
 
+export const ChatMessagePayloadSchema = z.object({
+  type: z.literal('CHAT_MESSAGE'),
+  chatId: z.string().uuid(),
+  senderName: z.string().min(1).max(60),
+  text: z.string().min(1).max(2000),
+  createdAt: z.string().datetime(),
+});
+
 export const SyncPayloadSchema = z.discriminatedUnion('type', [
   IncidentUpsertPayloadSchema,
   IncidentStatusUpdatePayloadSchema,
   HelpRequestUpsertPayloadSchema,
   ResourceUpsertPayloadSchema,
+  ChatMessagePayloadSchema,
   z.object({
     type: z.literal('EMERGENCY_REPORT'),
     description: z.string().min(1),

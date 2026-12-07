@@ -30,6 +30,8 @@ export { CATEGORY_META, formatRelativeTime } from './utils/formatters';
 export {
   useMeshStatus,
   useIncidentsWithDelivery,
+  useChatMessages,
   type MeshSummary,
   type IncidentWithDelivery,
+  type ChatBubbleItem,
 } from './hooks/useMeshData';

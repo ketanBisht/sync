@@ -64,8 +64,8 @@ export default function IncidentsScreen() {
     <View style={[styles.root, { backgroundColor: theme.background }]}>
       <Screen>
         <ScreenHeader
-          title="Incidents"
-          subtitle="Reports shared across nearby devices"
+          title="Alerts"
+          subtitle="Updates shared by people nearby"
         />
 
         <View style={styles.filters}>

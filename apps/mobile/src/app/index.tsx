@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -14,22 +15,20 @@ import type { Incident } from '@sync/shared';
 import {
   AppButton,
   Card,
+  Elevation,
   EmptyState,
   HoldSosButton,
   IncidentCard,
-  ListItem,
   Radius,
   Screen,
-  ScreenHeader,
   SectionHeader,
   Spacing,
-  StatusPill,
   Typography,
   useIncidentsWithDelivery,
   useMeshStatus,
   useTheme,
 } from '@/ui';
-import { bleService } from '@/services/bleService';
+import { bleService, type BleDiscoveredDevice } from '@/services/bleService';
 import { incidentRepository } from '@/db/repositories/incidentRepository';
 import { acquireGpsLocation } from '@/services/locationService';
 
@@ -48,6 +47,9 @@ export default function HomeScreen() {
   const mesh = useMeshStatus();
   const { items, loading, error, refresh } = useIncidentsWithDelivery();
 
+  const [devices, setDevices] = useState<BleDiscoveredDevice[]>(() =>
+    bleService.getDiscoveredDevices()
+  );
   const [sosSending, setSosSending] = useState(false);
   const [sosConfirmation, setSosConfirmation] = useState<string | null>(null);
 
@@ -59,7 +61,25 @@ export default function HomeScreen() {
     if (!bleService.hasRequiredPermissions()) {
       void bleService.requestPermissions();
     }
+    const unsub = bleService.subscribe(() => {
+      setDevices(bleService.getDiscoveredDevices());
+    });
+    return unsub;
   }, []);
+
+  const handleToggleConnection = async () => {
+    if (!mesh.hasPermissions) {
+      await bleService.requestPermissions();
+      return;
+    }
+    if (mesh.isActive) {
+      bleService.stopAdvertising();
+      bleService.stopScanning();
+    } else {
+      await bleService.startAdvertising();
+      await bleService.startScanning();
+    }
+  };
 
   const handleTriggerSos = async () => {
     const localDevice = bleService.getLocalDevice();
@@ -67,6 +87,7 @@ export default function HomeScreen() {
 
     setSosSending(true);
     setSosConfirmation(null);
+    bleService.triggerSosSiren();
     try {
       const gps = await acquireGpsLocation();
       const now = new Date().toISOString();
@@ -74,7 +95,7 @@ export default function HomeScreen() {
         incidentId: makeUuid(),
         category: 'medical',
         severity: 'critical',
-        description: `Emergency SOS from ${localDevice.deviceName}. Immediate assistance requested.`,
+        description: `Emergency SOS from ${localDevice.deviceName}. Immediate help needed.`,
         latitude: gps?.latitude,
         longitude: gps?.longitude,
         createdAt: now,
@@ -93,22 +114,13 @@ export default function HomeScreen() {
 
       setSosConfirmation(
         res.sentTo > 0
-          ? `SOS sent · delivered to ${res.sentTo} ${res.sentTo === 1 ? 'peer' : 'peers'}`
-          : 'SOS saved · queued to send when a peer connects'
+          ? `SOS alert & siren sent to ${res.sentTo} ${res.sentTo === 1 ? 'person' : 'people'}`
+          : 'SOS saved — will send automatically as soon as someone is nearby'
       );
       void refresh();
     } finally {
       setSosSending(false);
     }
-  };
-
-  const handleStartMesh = async () => {
-    if (!mesh.hasPermissions) {
-      await bleService.requestPermissions();
-      return;
-    }
-    await bleService.startAdvertising();
-    await bleService.startScanning();
   };
 
   const handleOpenCallsign = () => {
@@ -125,93 +137,215 @@ export default function HomeScreen() {
     setCallsignModalVisible(false);
   };
 
-  const recentIncidents = items.slice(0, 3);
+  const recentIncidents = items.slice(0, 2);
 
   return (
     <Screen>
-      <ScreenHeader
-        title="SYNC"
-        subtitle="Offline emergency coordination"
-        rightSlot={
-          <StatusPill
-            label={mesh.label}
-            tone={mesh.tone}
-            icon={mesh.connectedCount > 0 ? 'radio' : 'radio-outline'}
-          />
-        }
-      />
+      {/* Greeting Header matching reference style */}
+      <View style={styles.greetingRow}>
+        <View style={styles.greetingText}>
+          <Text style={[Typography.body, { color: theme.mutedText }]}>Hello,</Text>
+          <Text style={[Typography.hero, { color: theme.text }]} numberOfLines={1}>
+            {mesh.callsign}
+          </Text>
+        </View>
+        <View style={styles.headerIcons}>
+          <TouchableOpacity
+            onPress={() => router.push('/incidents' as any)}
+            accessibilityRole="button"
+            accessibilityLabel="View alerts"
+            style={[styles.iconCircle, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Ionicons name="notifications-outline" size={22} color={theme.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={handleOpenCallsign}
+            accessibilityRole="button"
+            accessibilityLabel="Edit your name"
+            style={[styles.avatarCircle, { backgroundColor: theme.heroSurface }]}>
+            <Text style={[Typography.bodyBold, { color: theme.onHeroSurface }]}>
+              {mesh.callsign.charAt(0).toUpperCase()}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
 
-      {!mesh.hasPermissions || !mesh.bluetoothEnabled || !mesh.isActive ? (
-        <Card>
-          <View style={styles.bannerRow}>
-            <Ionicons
-              name={!mesh.bluetoothEnabled ? 'bluetooth-outline' : 'radio-outline'}
-              size={22}
-              color={theme.primary}
-            />
-            <Text style={[Typography.body, { color: theme.text, flex: 1 }]}>
-              {!mesh.hasPermissions
-                ? 'Allow Bluetooth access so nearby phones can find each other.'
-                : !mesh.bluetoothEnabled
-                ? 'Turn on Bluetooth in Android settings to connect with nearby people.'
-                : 'Start the offline mesh to share alerts with people nearby.'}
+      {/* Stop Siren Banner when SOS siren is active */}
+      {mesh.sirenActive ? (
+        <TouchableOpacity
+          onPress={() => bleService.stopSosSiren()}
+          activeOpacity={0.85}
+          style={[styles.sirenBanner, { backgroundColor: theme.danger }]}>
+          <Ionicons name="volume-high" size={24} color={theme.onDanger} />
+          <View style={styles.flex1}>
+            <Text style={[Typography.bodyBold, { color: theme.onDanger }]}>
+              Emergency Siren Active
+            </Text>
+            <Text style={[Typography.caption, { color: theme.onDanger }]}>
+              Tap here to silence the alert siren
             </Text>
           </View>
-          {mesh.bluetoothEnabled ? (
-            <AppButton
-              label={mesh.hasPermissions ? 'Start Offline Mesh' : 'Allow Bluetooth Access'}
-              icon="radio"
-              onPress={() => void handleStartMesh()}
-            />
-          ) : null}
-        </Card>
+          <Ionicons name="close-circle" size={24} color={theme.onDanger} />
+        </TouchableOpacity>
       ) : null}
 
+      {/* Glossy Dark Hero Card */}
+      <View style={[styles.heroCard, Elevation.md, { backgroundColor: theme.heroSurface }]}>
+        <View style={styles.heroTop}>
+          <View style={styles.flex1}>
+            <Text style={[Typography.caption, { color: theme.heroMutedText }]}>
+              OFFLINE CONNECTION
+            </Text>
+            <Text style={[Typography.title, { color: theme.onHeroSurface }]}>
+              {mesh.label}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => void handleToggleConnection()}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            style={[styles.heroPillBtn, { backgroundColor: theme.onHeroSurface }]}>
+            <Text style={[Typography.captionBold, { color: theme.heroSurface }]}>
+              {!mesh.hasPermissions
+                ? 'Allow'
+                : mesh.isActive
+                ? 'Pause'
+                : 'Turn On'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.heroBarTrack}>
+          <View
+            style={[
+              styles.heroBarFill,
+              {
+                backgroundColor: mesh.connectedCount > 0 ? theme.success : theme.onHeroSurface,
+                width: mesh.connectedCount > 0 ? '100%' : mesh.isActive ? '45%' : '12%',
+              },
+            ]}
+          />
+        </View>
+        <Text style={[Typography.caption, { color: theme.heroMutedText }]}>
+          {!mesh.bluetoothEnabled
+            ? 'Turn on Bluetooth in your phone settings to connect.'
+            : mesh.connectedCount > 0
+            ? 'Chats and alerts share automatically with nearby phones.'
+            : 'Works without internet, Wi-Fi, or mobile data.'}
+        </Text>
+      </View>
+
+      {/* People Nearby Horizontal Strip */}
+      <View style={styles.sectionWrap}>
+        <SectionHeader
+          title="People nearby"
+          actionLabel="See all"
+          onAction={() => router.push('/network' as any)}
+        />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={styles.peopleRow}>
+            <TouchableOpacity
+              onPress={() => router.push('/network' as any)}
+              style={[styles.personAdd, { backgroundColor: theme.surface, borderColor: theme.border }]}
+              accessibilityRole="button"
+              accessibilityLabel="Find people nearby">
+              <Ionicons name="add" size={24} color={theme.text} />
+            </TouchableOpacity>
+
+            {devices.map((dev) => (
+              <TouchableOpacity
+                key={dev.address}
+                onPress={() => router.push('/chat' as any)}
+                style={styles.personItem}
+                accessibilityRole="button">
+                <View style={[styles.personAvatar, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                  <Text style={[Typography.bodyBold, { color: theme.text }]}>
+                    {(dev.name || 'S').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+                <Text style={[Typography.caption, { color: theme.mutedText }]} numberOfLines={1}>
+                  {dev.name || 'Nearby'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </ScrollView>
+      </View>
+
+      {/* Hold for SOS */}
       <HoldSosButton
         onTrigger={handleTriggerSos}
         sending={sosSending}
         confirmationText={sosConfirmation}
       />
 
-      <View style={styles.quickRow}>
-        <TouchableOpacity
-          onPress={() => router.push('/report-incident' as any)}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          style={[
-            styles.quickCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}>
-          <View style={[styles.quickIcon, { backgroundColor: theme.severity.high.bg }]}>
-            <Ionicons name="add-circle" size={24} color={theme.severity.high.fg} />
-          </View>
-          <Text style={[Typography.bodyBold, { color: theme.text }]}>Report Incident</Text>
-          <Text style={[Typography.caption, { color: theme.mutedText }]}>
-            Share hazard or medical alert
-          </Text>
-        </TouchableOpacity>
+      {/* Bento Quick Grid */}
+      <View style={styles.sectionWrap}>
+        <SectionHeader title="Quick actions" />
+        <View style={styles.bentoGrid}>
+          <TouchableOpacity
+            onPress={() => router.push('/chat' as any)}
+            activeOpacity={0.82}
+            style={[styles.bentoDark, Elevation.sm, { backgroundColor: theme.heroSurface }]}>
+            <Ionicons name="chatbubbles" size={26} color={theme.onHeroSurface} />
+            <Text style={[Typography.bodyBold, { color: theme.onHeroSurface }]}>
+              Open Chat
+            </Text>
+            <Text style={[Typography.caption, { color: theme.heroMutedText }]}>
+              Talk with people nearby
+            </Text>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          onPress={() => router.push('/resources' as any)}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          style={[
-            styles.quickCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}>
-          <View style={[styles.quickIcon, { backgroundColor: theme.successBg }]}>
-            <Ionicons name="cube" size={24} color={theme.success} />
-          </View>
-          <Text style={[Typography.bodyBold, { color: theme.text }]}>Resources</Text>
-          <Text style={[Typography.caption, { color: theme.mutedText }]}>
-            Offer or request supplies
-          </Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/report-incident' as any)}
+            activeOpacity={0.82}
+            style={[
+              styles.bentoLight,
+              Elevation.sm,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}>
+            <Ionicons name="warning-outline" size={26} color={theme.danger} />
+            <Text style={[Typography.bodyBold, { color: theme.text }]}>Report Alert</Text>
+            <Text style={[Typography.caption, { color: theme.mutedText }]}>
+              Medical, fire, hazard
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => router.push('/resources' as any)}
+            activeOpacity={0.82}
+            style={[
+              styles.bentoLight,
+              Elevation.sm,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}>
+            <Ionicons name="cube-outline" size={26} color={theme.text} />
+            <Text style={[Typography.bodyBold, { color: theme.text }]}>Supplies</Text>
+            <Text style={[Typography.caption, { color: theme.mutedText }]}>
+              Share or ask for items
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => router.push('/network' as any)}
+            activeOpacity={0.82}
+            style={[
+              styles.bentoLight,
+              Elevation.sm,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}>
+            <Ionicons name="people-outline" size={26} color={theme.text} />
+            <Text style={[Typography.bodyBold, { color: theme.text }]}>Nearby</Text>
+            <Text style={[Typography.caption, { color: theme.mutedText }]}>
+              Connect &amp; signal
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
+      {/* Recent Updates */}
       <View style={styles.sectionWrap}>
         <SectionHeader
-          title="Recent incidents"
+          title="Recent alerts"
           actionLabel={items.length > 0 ? 'See all' : undefined}
           onAction={() => router.push('/incidents' as any)}
         />
@@ -223,16 +357,16 @@ export default function HomeScreen() {
         ) : error ? (
           <EmptyState
             icon="alert-circle-outline"
-            title="Couldn't load incidents"
+            title="Could not load alerts"
             description={error}
-            actionLabel="Try again"
+            actionLabel="Retry"
             onAction={() => void refresh()}
           />
         ) : recentIncidents.length === 0 ? (
           <EmptyState
-            icon="shield-checkmark-outline"
-            title="No incidents reported"
-            description="Reports you create or receive from nearby devices will appear here."
+            icon="checkmark-circle-outline"
+            title="All clear"
+            description="Any emergency alerts shared nearby will show up here."
           />
         ) : (
           <View style={styles.listGap}>
@@ -254,17 +388,6 @@ export default function HomeScreen() {
         )}
       </View>
 
-      <View style={styles.sectionWrap}>
-        <SectionHeader title="Your callsign" />
-        <ListItem
-          title={mesh.callsign}
-          subtitle="Shown to nearby responders"
-          icon="person-circle-outline"
-          showChevron
-          onPress={handleOpenCallsign}
-        />
-      </View>
-
       <Modal
         visible={callsignModalVisible}
         transparent
@@ -276,9 +399,9 @@ export default function HomeScreen() {
               styles.modalCard,
               { backgroundColor: theme.surface, borderColor: theme.border },
             ]}>
-            <Text style={[Typography.section, { color: theme.text }]}>Edit callsign</Text>
+            <Text style={[Typography.section, { color: theme.text }]}>Your name</Text>
             <Text style={[Typography.caption, { color: theme.mutedText }]}>
-              Choose a short name others will see when you send alerts.
+              People nearby will see this name in Chat and Alerts.
             </Text>
             <TextInput
               style={[
@@ -292,7 +415,7 @@ export default function HomeScreen() {
               ]}
               value={callsignDraft}
               onChangeText={setCallsignDraft}
-              placeholder="e.g. Medic Team 1"
+              placeholder="e.g. Alex"
               placeholderTextColor={theme.mutedText}
               maxLength={24}
               autoFocus
@@ -302,13 +425,13 @@ export default function HomeScreen() {
                 label="Cancel"
                 variant="secondary"
                 onPress={() => setCallsignModalVisible(false)}
-                style={styles.flexBtn}
+                style={styles.flex1}
               />
               <AppButton
                 label="Save"
                 loading={savingCallsign}
                 onPress={() => void handleSaveCallsign()}
-                style={styles.flexBtn}
+                style={styles.flex1}
               />
             </View>
           </View>
@@ -319,32 +442,122 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  bannerRow: {
+  flex1: { flex: 1 },
+  greetingRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
     gap: Spacing.md,
   },
-  quickRow: {
-    flexDirection: 'row',
-    gap: Spacing.md,
-  },
-  quickCard: {
+  greetingText: {
     flex: 1,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    padding: Spacing.lg,
-    gap: Spacing.sm,
-    minHeight: 120,
   },
-  quickIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: Radius.md,
+  headerIcons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  iconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: Radius.full,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  avatarCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sirenBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    padding: Spacing.lg,
+    borderRadius: Radius.lg,
+  },
+  heroCard: {
+    borderRadius: Radius.xl,
+    padding: Spacing.xl,
+    gap: Spacing.md,
+  },
+  heroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
+  heroPillBtn: {
+    minHeight: 40,
+    paddingHorizontal: Spacing.lg,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroBarTrack: {
+    height: 6,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    overflow: 'hidden',
+  },
+  heroBarFill: {
+    height: '100%',
+    borderRadius: Radius.full,
+  },
   sectionWrap: {
     gap: Spacing.sm,
+  },
+  peopleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.md,
+    paddingVertical: Spacing.xs,
+  },
+  personAdd: {
+    width: 52,
+    height: 52,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  personItem: {
+    alignItems: 'center',
+    width: 60,
+    gap: Spacing.xs,
+  },
+  personAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bentoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.md,
+  },
+  bentoDark: {
+    width: '47%',
+    flexGrow: 1,
+    minHeight: 118,
+    borderRadius: Radius.lg,
+    padding: Spacing.lg,
+    justifyContent: 'space-between',
+  },
+  bentoLight: {
+    width: '47%',
+    flexGrow: 1,
+    minHeight: 118,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    padding: Spacing.lg,
+    justifyContent: 'space-between',
   },
   listGap: {
     gap: Spacing.md,
@@ -356,7 +569,7 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
   },
   modalCard: {
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     borderWidth: 1,
     padding: Spacing.xl,
     gap: Spacing.md,
@@ -372,8 +585,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.md,
     marginTop: Spacing.xs,
-  },
-  flexBtn: {
-    flex: 1,
   },
 });
